@@ -16,6 +16,17 @@ export interface NativePlayerState {
   speed: number;
   url: string | null;
   episode: string | null; // JSON the web layer passed to load()
+  // Android: "car" when Android Auto picked the episode; seq changes with each new episode
+  source?: "app" | "car";
+  seq?: number;
+}
+
+// A listening position the Android player recorded itself (e.g. in the car)
+export interface RecordedProgress {
+  episodeId: string;
+  position: number;
+  completed: boolean;
+  at: string; // ISO time
 }
 
 interface LiteCastAudioPlugin {
@@ -36,6 +47,9 @@ interface LiteCastAudioPlugin {
   setVolume(options: { volume: number }): Promise<void>;
   stop(): Promise<void>;
   getState(): Promise<NativePlayerState>;
+  // Android only: what Android Auto can browse, and positions recorded while the page wasn't running
+  setLibrary(options: { library?: string; positions?: string }): Promise<void>;
+  takeProgress(): Promise<{ entries: RecordedProgress[] }>;
   addListener(event: "state", listener: (state: NativePlayerState) => void): Promise<PluginListenerHandle>;
   addListener(
     event: "error",
@@ -46,6 +60,19 @@ interface LiteCastAudioPlugin {
 const LiteCastAudio = hasMacPlugin("LiteCastAudio")
   ? macPlugin<LiteCastAudioPlugin>("LiteCastAudio")
   : registerPlugin<LiteCastAudioPlugin>("LiteCastAudio");
+
+/** The Android app, which also serves Android Auto. */
+export function isAndroidApp() {
+  return Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("LiteCastAudio");
+}
+
+export function setCarLibrary(options: { library?: string; positions?: string }) {
+  return LiteCastAudio.setLibrary(options);
+}
+
+export async function takeRecordedProgress(): Promise<RecordedProgress[]> {
+  return (await LiteCastAudio.takeProgress()).entries;
+}
 
 export function hasNativeAudio() {
   return hasMacPlugin("LiteCastAudio") || (Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("LiteCastAudio"));
@@ -80,6 +107,7 @@ export class NativeAudio extends EventTarget implements AudioLike {
   error: { code: number; message: string } | null = null;
   nativeState: NativePlayerState["state"] = "idle";
   private _src = "";
+  private adoptedSeq: number | undefined;
   private _currentTime = 0;
   private _duration = NaN;
   private _paused = true;
@@ -191,6 +219,15 @@ export class NativeAudio extends EventTarget implements AudioLike {
   }
 
   private applyState(s: NativePlayerState) {
+    // Android Auto started an episode: take it on as this page's own ("adopt" lets the player
+    // show it), once per episode
+    if (s.source === "car" && s.url && s.episode && s.seq !== this.adoptedSeq) {
+      this.adoptedSeq = s.seq;
+      this._src = s.url;
+      this._duration = NaN;
+      this._ended = false;
+      this.dispatchEvent(new CustomEvent("adopt", { detail: s }));
+    }
     // Ignore late updates about an episode we've already moved on from
     if (!this._src || s.url !== this._src) return;
 

@@ -31,11 +31,6 @@ public class LiteCastAudioPlugin extends Plugin {
 
     private static final long TICK_MS = 1000;
 
-    // The loaded episode as the web layer described it, kept for the life of the process so
-    // a reloaded WebView can pick up the episode that's still playing
-    @Nullable
-    private static String currentEpisodeJson;
-
     private final Handler main = new Handler(Looper.getMainLooper());
 
     @Nullable
@@ -176,7 +171,10 @@ public class LiteCastAudioPlugin extends Plugin {
         state.put("speed", c.getPlaybackParameters().speed);
         MediaItem item = c.getCurrentMediaItem();
         state.put("url", item != null && item.localConfiguration != null ? item.localConfiguration.uri.toString() : null);
-        state.put("episode", item != null ? currentEpisodeJson : null);
+        state.put("episode", item != null ? NowPlaying.episodeJson() : null);
+        // "car" when Android Auto (or another browser) picked the episode, so the page adopts it
+        state.put("source", NowPlaying.source());
+        state.put("seq", NowPlaying.seq());
         return state;
     }
 
@@ -216,7 +214,8 @@ public class LiteCastAudioPlugin extends Plugin {
         String episode = call.getString("episode");
 
         withController(call, (c) -> {
-            currentEpisodeJson = episode;
+            NowPlaying.set(episode, NowPlaying.SOURCE_APP);
+            if (episode != null && !episode.isEmpty()) ListenProgress.setLastEpisode(getContext(), episode);
             c.setMediaItem(item, startMs);
             c.setPlaybackSpeed(speed);
             c.prepare();
@@ -258,10 +257,34 @@ public class LiteCastAudioPlugin extends Plugin {
     @PluginMethod
     public void stop(PluginCall call) {
         withController(call, (c) -> {
-            currentEpisodeJson = null;
+            NowPlaying.set(null, NowPlaying.SOURCE_APP);
             c.stop();
             c.clearMediaItems();
         });
+    }
+
+    // What Android Auto can browse (library) and everyone's listening positions (positions),
+    // as JSON strings from src/lib/car-library.ts; either may be sent alone
+    @PluginMethod
+    public void setLibrary(PluginCall call) {
+        try {
+            String library = call.getString("library");
+            String positions = call.getString("positions");
+            if (library != null) LibraryCatalog.saveLibrary(getContext(), library);
+            if (positions != null) LibraryCatalog.savePositions(getContext(), positions);
+            PlaybackService.libraryChanged();
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Couldn't read the library", e);
+        }
+    }
+
+    // Positions the player recorded itself (listening in the car), for the page to save
+    @PluginMethod
+    public void takeProgress(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("entries", ListenProgress.take(getContext()));
+        call.resolve(result);
     }
 
     @PluginMethod

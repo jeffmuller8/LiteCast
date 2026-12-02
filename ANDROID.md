@@ -65,3 +65,27 @@ Settings → Playback log works in the app too. With the native player you'll se
 `play`, `waiting`/`playing`, and a `heartbeat` every 30s while the app is in the background.
 Gaps in heartbeats with the position still advancing mean the page was paused but audio kept
 playing; the position is caught up and saved when you return to the app.
+
+## Android Auto
+
+The playback service is also a media library (`LibraryCatalog.java`), so Cast Lite shows up in
+Android Auto with four tabs: In Progress, New Releases, Up Next and Library (each show's
+latest 20 episodes). Episodes show as unplayed, partly played or played, and resume where you
+left off. The web layer sends the lists whenever they change (`src/lib/car-library.ts`), so
+open the app on the phone once after subscribing to something new.
+
+Listening in the car is saved by the player itself (`ListenProgress.java`) and handed to the
+web layer the next time the app is open, so progress syncs even if the app was never opened
+during the drive. An episode started from the car also shows up as now playing in the app.
+
+Android Auto hides apps that weren't installed from the Play Store until you allow them:
+
+1. On the phone, open Settings → Apps → Android Auto (or search Settings for "Android Auto").
+2. Scroll to the bottom and tap **Version** about 10 times until it asks to turn on developer
+   settings; allow it.
+3. Open the ⋮ menu → **Developer settings** and turn on **Unknown sources**.
+4. In Android Auto's settings, **Customize launcher** and make sure Cast Lite is ticked.
+
+To try it without a car, install the Desktop Head Unit (`sdkmanager "extras;google;auto"`),
+start the head unit server from Android Auto's developer settings, then run
+`adb forward tcp:5277 tcp:5277` and `~/Library/Android/sdk/extras/google/auto/desktop-head-unit`.

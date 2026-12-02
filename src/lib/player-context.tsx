@@ -3,7 +3,16 @@
 import { createContext, useContext, useState, useRef, useEffect, useSyncExternalStore, ReactNode } from "react";
 import { useSubscriptions } from "./subscription-context";
 import { logPlayback } from "./playback-log";
-import { NativeAudio, hasNativeAudio, type AudioLike } from "./native-audio";
+import {
+  NativeAudio,
+  hasNativeAudio,
+  isAndroidApp,
+  setCarLibrary,
+  takeRecordedProgress,
+  type AudioLike,
+  type NativePlayerState,
+} from "./native-audio";
+import { buildCarLibrary, buildCarPositions } from "./car-library";
 
 interface Episode {
   id: string;
@@ -57,6 +66,8 @@ interface PlayerContextType extends PlayerState {
 }
 
 const KEEP_SCREEN_ON_KEY = "litecast-keep-screen-on";
+// Up Next, saved so it survives the app restarting (and Android Auto's Up Next with it)
+const QUEUE_KEY = "litecast-queue";
 
 // The keep-screen-on preference lives in localStorage; components re-read it via
 // useSyncExternalStore so server and client renders agree (false on the server).
@@ -100,7 +111,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const playNextRef = useRef<() => void>(() => {});
 
   // Listening position, saved to the subscription store (drives In Progress and resume)
-  const { playbackProgress, updateProgress } = useSubscriptions();
+  const {
+    playbackProgress,
+    updateProgress,
+    podcasts,
+    episodes,
+    isHydrated,
+    getInProgressEpisodes,
+    getNewReleases,
+    getSortedPodcasts,
+  } = useSubscriptions();
   const playbackProgressRef = useRef(playbackProgress);
   const updateProgressRef = useRef(updateProgress);
   useEffect(() => {
@@ -186,6 +206,31 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         logPlayback("error", { code: audio.error?.code ?? null, message: audio.error?.message ?? null });
       });
       ["waiting", "playing"].forEach((type) => audio.addEventListener(type, () => logPlayback(type, info())));
+
+      // Android Auto started an episode: show it as the current one
+      audio.addEventListener("adopt", (e) => {
+        const native = (e as CustomEvent<NativePlayerState>).detail;
+        try {
+          const episode = JSON.parse(native.episode!) as Episode;
+          trackedEpisodeRef.current = episode;
+          lastSavedTimeRef.current = native.position;
+          setState((s) => {
+            // The car works through Up Next on its own; keep the queue in step with it
+            const queued = s.queue.findIndex((q, i) => i > s.queueIndex && q.id === episode.id);
+            return {
+              ...s,
+              currentEpisode: episode,
+              currentTime: native.position,
+              duration: native.duration > 0 ? native.duration : episode.duration || 0,
+              isPlaying: native.playWhenReady && native.state !== "ended",
+              queueIndex: queued >= 0 ? queued : s.queueIndex,
+            };
+          });
+          logPlayback("car-play", info());
+        } catch {
+          // Not an episode we can show
+        }
+      });
 
       // Pick up an episode that kept playing while the page reloaded
       audio.sync().then(
@@ -459,6 +504,89 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       audio.remove();
     };
   }, []);
+
+  // Restore Up Next once on load, then save it whenever it changes
+  const queueRestoredRef = useRef(false);
+  useEffect(() => {
+    const restoreQueue = async () => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]") as Episode[];
+        if (saved.length > 0) {
+          setState((s) => (s.queue.length > 0 ? s : { ...s, queue: saved, queueIndex: -1 }));
+        }
+      } catch {
+        // Nothing usable saved
+      }
+      queueRestoredRef.current = true;
+    };
+    restoreQueue();
+  }, []);
+  useEffect(() => {
+    if (!queueRestoredRef.current) return;
+    try {
+      localStorage.setItem(QUEUE_KEY, JSON.stringify(state.queue.slice(state.queueIndex + 1)));
+    } catch {
+      // Storage full or unavailable; the queue just won't survive a restart
+    }
+  }, [state.queue, state.queueIndex]);
+
+  // Android: positions the player recorded while this page wasn't running (listening in the
+  // car with the app closed). Waits for the library to load so they aren't overwritten, and
+  // keeps anything newer already here.
+  useEffect(() => {
+    if (!isHydrated || !isAndroidApp()) return;
+    const applyRecordedProgress = () => {
+      if (document.visibilityState !== "visible") return;
+      takeRecordedProgress().then(
+        (entries) => {
+          for (const e of entries) {
+            const current = playbackProgressRef.current.find((p) => p.episodeId === e.episodeId);
+            if (current && (current.updatedAt ?? "") >= e.at) continue;
+            updateProgressRef.current(e.episodeId, e.position, e.completed);
+          }
+          if (entries.length > 0) logPlayback("recorded-progress", { count: entries.length });
+        },
+        () => {}
+      );
+    };
+    applyRecordedProgress();
+    document.addEventListener("visibilitychange", applyRecordedProgress);
+    return () => document.removeEventListener("visibilitychange", applyRecordedProgress);
+  }, [isHydrated]);
+
+  // Android Auto browses what the app shows: send the lists when they change (positions are
+  // sent separately, since they change every few seconds while playing)
+  const carListsRef = useRef({ getInProgressEpisodes, getNewReleases, getSortedPodcasts });
+  useEffect(() => {
+    carListsRef.current = { getInProgressEpisodes, getNewReleases, getSortedPodcasts };
+  });
+  // Changes when an episode starts, finishes or is reset, not on every position save
+  const progressShape = playbackProgress
+    .map((p) => `${p.episodeId}:${p.completed ? "d" : p.currentTime > 0 ? "p" : "u"}`)
+    .join("|");
+  useEffect(() => {
+    if (!isHydrated || !isAndroidApp()) return;
+    const timer = setTimeout(() => {
+      const lists = carListsRef.current;
+      const library = buildCarLibrary({
+        inProgress: lists.getInProgressEpisodes(),
+        newReleases: lists.getNewReleases("newest"),
+        upNext: state.queue.slice(state.queueIndex + 1),
+        podcasts: lists.getSortedPodcasts("pinned"),
+        episodes,
+      });
+      setCarLibrary({ library }).catch((e) => console.warn("Couldn't update Android Auto library:", e));
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [isHydrated, podcasts, episodes, state.queue, state.queueIndex, progressShape]);
+
+  useEffect(() => {
+    if (!isHydrated || !isAndroidApp()) return;
+    const timer = setTimeout(() => {
+      setCarLibrary({ positions: buildCarPositions(playbackProgress) }).catch(() => {});
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [isHydrated, playbackProgress]);
 
   // Sync volume and mute state with audio element
   useEffect(() => {
