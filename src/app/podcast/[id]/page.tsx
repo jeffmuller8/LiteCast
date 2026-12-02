@@ -10,16 +10,26 @@ import { usePlayer } from "@/lib/player-context";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/toast";
 import { Tooltip } from "@/components/tooltip";
+import { episodeStatus, type EpisodeStatus } from "@/lib/episode-status";
 
 type SortOrder = "newest" | "oldest";
+type StatusFilter = "all" | EpisodeStatus;
+
+const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "unplayed", label: "Unplayed" },
+  { value: "in-progress", label: "In Progress" },
+  { value: "played", label: "Played" },
+];
 
 export default function PodcastPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { podcasts, episodes: allEpisodes, unsubscribe, isHydrated, fetchAllEpisodes, isPinned, togglePin } = useSubscriptions();
+  const { podcasts, episodes: allEpisodes, getProgress, unsubscribe, isHydrated, fetchAllEpisodes, isPinned, togglePin } = useSubscriptions();
   const { play, playAll } = usePlayer();
   const router = useRouter();
   const { showToast } = useToast();
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [isFetching, setIsFetching] = useState(false);
 
   // Decode the ID in case it was URL encoded
@@ -35,6 +45,15 @@ export default function PodcastPage({ params }: { params: Promise<{ id: string }
       return sortOrder === "newest" ? dateB - dateA : dateA - dateB;
     });
   }, [podcastEpisodes, sortOrder]);
+
+  // Each episode's status, and how many are in each group for the filter chips
+  const statusById = new Map(
+    episodes.map((ep) => [ep.id, episodeStatus(getProgress(ep.id))])
+  );
+  const statusCounts: Record<StatusFilter, number> = { all: episodes.length, unplayed: 0, "in-progress": 0, played: 0 };
+  for (const status of statusById.values()) statusCounts[status]++;
+  const visibleEpisodes =
+    statusFilter === "all" ? episodes : episodes.filter((ep) => statusById.get(ep.id) === statusFilter);
 
   const toggleSortOrder = () => {
     setSortOrder((prev) => (prev === "newest" ? "oldest" : "newest"));
@@ -227,15 +246,40 @@ export default function PodcastPage({ params }: { params: Promise<{ id: string }
             )}
           </button>
         </div>
-        {episodes.length > 0 ? (
+        {episodes.length > 0 && (
+          <div className="flex gap-2 mb-4 overflow-x-auto -mx-4 px-4 md:mx-0 md:px-0" role="group" aria-label="Show episodes">
+            {STATUS_FILTERS.map(({ value, label }) => (
+              <button
+                key={value}
+                onClick={() => setStatusFilter(value)}
+                aria-pressed={statusFilter === value}
+                className={`flex-shrink-0 px-3 py-1.5 rounded-full text-sm font-medium border transition-colors ${
+                  statusFilter === value
+                    ? "bg-light-primary dark:bg-sky-600 border-light-primary dark:border-sky-600 text-white"
+                    : "border-gray-300 dark:border-zinc-700 text-gray-600 dark:text-zinc-300 hover:border-light-primary dark:hover:border-sky-500"
+                }`}
+              >
+                {label}
+                <span className={`ml-1.5 ${statusFilter === value ? "text-white/80" : "text-gray-400 dark:text-zinc-500"}`}>
+                  {statusCounts[value]}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        {visibleEpisodes.length > 0 ? (
           <div className="space-y-3">
-            {episodes.map((episode) => (
+            {visibleEpisodes.map((episode) => (
               <EpisodeItem
                 key={episode.id}
                 episode={episode}
               />
             ))}
           </div>
+        ) : episodes.length > 0 ? (
+          <p className="text-zinc-500 py-8 text-center">
+            No {STATUS_FILTERS.find((f) => f.value === statusFilter)?.label.toLowerCase()} episodes
+          </p>
         ) : (
           <p className="text-zinc-500 py-8 text-center">No episodes available</p>
         )}

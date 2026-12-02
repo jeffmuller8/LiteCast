@@ -1,7 +1,7 @@
 "use client";
 
-import { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef } from "react";
-import { doc, setDoc, getDoc, onSnapshot } from "firebase/firestore";
+import { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef, useMemo } from "react";
+import { doc, setDoc, onSnapshot } from "firebase/firestore";
 import { db } from "./firebase";
 import { useAuth } from "./auth-context";
 
@@ -60,6 +60,8 @@ interface SubscriptionContextType {
   podcasts: Podcast[];
   episodes: Episode[];
   playbackProgress: PlaybackProgress[];
+  // Saved position for an episode, if any (quick lookup for episode lists)
+  getProgress: (episodeId: string) => PlaybackProgress | undefined;
   bookmarkedEpisodeIds: string[];
   pinnedPodcastIds: string[];
   listeningStats: ListeningStats[];
@@ -121,8 +123,31 @@ function toEpisode(ep: FeedEpisode, podcast: Podcast): Episode {
   };
 }
 
-// How many feeds to refresh at once on load
+// How many feeds to refresh at once
 const FEED_REFRESH_CONCURRENCY = 4;
+// Feeds are checked again when the app is in the foreground and this long has passed
+const FEED_REFRESH_INTERVAL_MS = 15 * 60_000;
+
+// This device's saved copy (localStorage), the first thing shown on load
+function readLocalData(): UserData {
+  const read = <T,>(key: string, fallback: T): T => {
+    try {
+      const saved = localStorage.getItem(key);
+      return saved ? (JSON.parse(saved) as T) : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  return {
+    podcasts: read("litecast-podcasts", []),
+    episodes: read("litecast-episodes", []),
+    playbackProgress: read("litecast-progress", []),
+    bookmarkedEpisodeIds: read("litecast-bookmarks", []),
+    pinnedPodcastIds: read("litecast-pinned", []),
+    listeningStats: read("litecast-listening-stats", []),
+    unsubscribedAt: read("litecast-unsubscribed", {}),
+  };
+}
 
 // Merges listening positions from two devices, keeping the most recently saved one
 // per episode. Returns `current` itself when nothing changes, so React skips a re-render.
@@ -168,7 +193,6 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
   const podcastsRef = useRef<Podcast[]>([]);
   const [isHydrated, setIsHydrated] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
-  const isSyncingRef = useRef(false);
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const firestoreErrorCount = useRef(0);
   const refreshedForUserRef = useRef<string | null>(null);
@@ -252,263 +276,185 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
     }
   }, [user, isSyncing]);
 
-  // Load data from Firestore or localStorage
+  // Applies the cloud copy (from another device, or this one's own save echoing back) on top
+  // of what's here. The first time, after loading, pins and listening stats from the cloud are
+  // added too; after that only removals made elsewhere are applied to them.
+  const applyCloudData = useCallback((cloudData: UserData, initial: boolean) => {
+    // Apply unsubscribes made on other devices, and add podcasts subscribed there
+    const log = mergeUnsubscribeLogs(unsubscribedAtRef.current, cloudData.unsubscribedAt);
+    setUnsubscribedAt((current) => mergeUnsubscribeLogs(current, cloudData.unsubscribedAt));
+
+    const cloudPodcasts = (cloudData.podcasts || []).filter(p => !wasUnsubscribed(p, log));
+    const cloudPodcastIds = new Set(cloudPodcasts.map(p => p.id));
+    const removedHere = new Set(
+      podcastsRef.current.filter(p => wasUnsubscribed(p, log)).map(p => p.id)
+    );
+    const keptIds = new Set([
+      ...podcastsRef.current.filter(p => !wasUnsubscribed(p, log)).map(p => p.id),
+      ...cloudPodcastIds,
+    ]);
+
+    setPodcasts(currentPodcasts => {
+      const localIds = new Set(currentPodcasts.map(p => p.id));
+      const newPodcasts = cloudPodcasts.filter(p => !localIds.has(p.id));
+      const kept = currentPodcasts.filter(p => !wasUnsubscribed(p, log));
+      if (newPodcasts.length === 0 && kept.length === currentPodcasts.length) return currentPodcasts;
+      return [...kept, ...newPodcasts];
+    });
+
+    // Local episodes have full descriptions, so cloud ones (started or bookmarked elsewhere)
+    // are only added when missing; removed podcasts' episodes are dropped
+    setEpisodes(currentEpisodes => {
+      const localEpisodeIds = new Set(currentEpisodes.map(e => e.id));
+      const newEpisodes = (cloudData.episodes || []).filter(
+        e => !localEpisodeIds.has(e.id) && cloudPodcastIds.has(e.podcastId)
+      );
+      const kept = currentEpisodes.filter(e => !removedHere.has(e.podcastId));
+      if (newEpisodes.length === 0 && kept.length === currentEpisodes.length) return currentEpisodes;
+      return [...kept, ...newEpisodes];
+    });
+
+    setPinnedPodcastIds(currentPinned => {
+      const merged = initial ? [...new Set([...currentPinned, ...(cloudData.pinnedPodcastIds || [])])] : currentPinned;
+      const kept = merged.filter(id => !removedHere.has(id) && keptIds.has(id));
+      return kept.length === currentPinned.length && kept.every((id, i) => id === currentPinned[i]) ? currentPinned : kept;
+    });
+
+    if (initial) {
+      setListeningStats(currentStats => {
+        const localIds = new Set(currentStats.map(s => s.podcastId));
+        const cloudOnly = (cloudData.listeningStats || []).filter(s => !localIds.has(s.podcastId));
+        return cloudOnly.length > 0 ? [...currentStats, ...cloudOnly] : currentStats;
+      });
+    }
+
+    // Newest position per episode wins
+    setPlaybackProgress(currentProgress => mergeProgress(currentProgress, cloudData.playbackProgress));
+
+    setBookmarkedEpisodeIds(currentBookmarks => {
+      const merged = new Set([...currentBookmarks, ...(cloudData.bookmarkedEpisodeIds || [])]);
+      return merged.size > currentBookmarks.length ? [...merged] : currentBookmarks;
+    });
+  }, []);
+
+  // Load: show this device's saved copy right away, then (when signed in) merge in the cloud
+  // copy and keep listening for changes from other devices
   useEffect(() => {
     // Don't load until auth has finished initializing
     if (authLoading) return;
 
-    const loadData = async () => {
-      if (user && db) {
-        // User is logged in - load from Firestore and merge with localStorage
-        setIsSyncing(true);
-        isSyncingRef.current = true;
-        try {
-          const docRef = doc(db, "users", user.uid);
-          const docSnap = await getDoc(docRef);
+    let stopListening: (() => void) | undefined;
+    const load = async () => {
+      const local = readLocalData();
+      setPodcasts(local.podcasts);
+      setEpisodes(local.episodes);
+      setPlaybackProgress(local.playbackProgress);
+      setBookmarkedEpisodeIds(local.bookmarkedEpisodeIds);
+      setPinnedPodcastIds(local.pinnedPodcastIds);
+      setListeningStats(local.listeningStats);
+      setUnsubscribedAt(local.unsubscribedAt || {});
+      podcastsRef.current = local.podcasts;
+      unsubscribedAtRef.current = local.unsubscribedAt || {};
 
-          // Always check localStorage for potentially newer data
-          const savedPodcasts = localStorage.getItem("litecast-podcasts");
-          const savedEpisodes = localStorage.getItem("litecast-episodes");
-          const savedProgress = localStorage.getItem("litecast-progress");
-          const savedBookmarks = localStorage.getItem("litecast-bookmarks");
-          const savedPinned = localStorage.getItem("litecast-pinned");
-          const savedStats = localStorage.getItem("litecast-listening-stats");
-          const savedUnsubscribed = localStorage.getItem("litecast-unsubscribed");
+      if (!user || !db) {
+        setIsHydrated(true);
+        return;
+      }
 
-          const localData: UserData = {
-            podcasts: savedPodcasts ? JSON.parse(savedPodcasts) : [],
-            episodes: savedEpisodes ? JSON.parse(savedEpisodes) : [],
-            playbackProgress: savedProgress ? JSON.parse(savedProgress) : [],
-            bookmarkedEpisodeIds: savedBookmarks ? JSON.parse(savedBookmarks) : [],
-            pinnedPodcastIds: savedPinned ? JSON.parse(savedPinned) : [],
-            listeningStats: savedStats ? JSON.parse(savedStats) : [],
-            unsubscribedAt: savedUnsubscribed ? JSON.parse(savedUnsubscribed) : {},
-          };
+      // Cloud saves wait until the cloud copy is merged, so this device can't overwrite
+      // podcasts or progress saved elsewhere. A device with nothing saved waits to show anything.
+      setIsSyncing(true);
+      if (local.podcasts.length > 0) setIsHydrated(true);
 
-          if (docSnap.exists()) {
-            const cloudData = docSnap.data() as UserData;
+      let merged = false;
+      const finishInitialSync = () => {
+        if (merged) return;
+        merged = true;
+        setIsSyncing(false);
+        setIsHydrated(true);
+      };
 
-            // Merge strategy: combine podcasts from both sources, prefer local episodes
-            // (localStorage has full episode data, Firestore has limited data due to size)
-            const cloudPodcasts = cloudData.podcasts || [];
-            const localPodcastIds = new Set(localData.podcasts.map(p => p.id));
-            const cloudOnlyPodcasts = cloudPodcasts.filter(p => !localPodcastIds.has(p.id));
-
-            // Merge podcasts (local + any cloud-only podcasts), then drop any
-            // unsubscribed on either device after they were subscribed
-            const mergedUnsubscribed = mergeUnsubscribeLogs(localData.unsubscribedAt, cloudData.unsubscribedAt);
-            const mergedPodcasts = [...localData.podcasts, ...cloudOnlyPodcasts]
-              .filter(p => !wasUnsubscribed(p, mergedUnsubscribed));
-            const keptPodcastIds = new Set(mergedPodcasts.map(p => p.id));
-
-            // For episodes: prefer localStorage (has full descriptions); add cloud episodes we
-            // don't have (the ones started or bookmarked on another device)
-            const localEpisodeIds = new Set(localData.episodes.map(e => e.id));
-            const cloudOnlyEpisodes = (cloudData.episodes || []).filter(
-              e => !localEpisodeIds.has(e.id)
-            );
-            const mergedEpisodes = [...localData.episodes, ...cloudOnlyEpisodes]
-              .filter(e => keptPodcastIds.has(e.podcastId));
-
-            // Merge playback progress: the most recently saved position per episode wins
-            const mergedProgress = mergeProgress(localData.playbackProgress, cloudData.playbackProgress);
-
-            // Merge bookmarks (union)
-            const mergedBookmarks = [...new Set([
-              ...localData.bookmarkedEpisodeIds,
-              ...(cloudData.bookmarkedEpisodeIds || [])
-            ])];
-
-            // Merge pinned podcasts (union)
-            const mergedPinned = [...new Set([
-              ...localData.pinnedPodcastIds,
-              ...(cloudData.pinnedPodcastIds || [])
-            ])].filter(id => keptPodcastIds.has(id));
-
-            // Merge listening stats (prefer local, add cloud-only)
-            const localStatsIds = new Set(localData.listeningStats.map(s => s.podcastId));
-            const cloudOnlyStats = (cloudData.listeningStats || []).filter(
-              s => !localStatsIds.has(s.podcastId)
-            );
-            const mergedStats = [...localData.listeningStats, ...cloudOnlyStats];
-
-            setPodcasts(mergedPodcasts);
-            setEpisodes(mergedEpisodes);
-            setPlaybackProgress(mergedProgress);
-            setBookmarkedEpisodeIds(mergedBookmarks);
-            setPinnedPodcastIds(mergedPinned);
-            setListeningStats(mergedStats);
-            setUnsubscribedAt(mergedUnsubscribed);
-
-            console.log(`Loaded: ${mergedPodcasts.length} podcasts, ${mergedEpisodes.length} episodes`);
-          } else {
-            // No cloud data - use localStorage
-            setPodcasts(localData.podcasts);
-            setEpisodes(localData.episodes);
-            setPlaybackProgress(localData.playbackProgress);
-            setBookmarkedEpisodeIds(localData.bookmarkedEpisodeIds);
-            setPinnedPodcastIds(localData.pinnedPodcastIds);
-            setListeningStats(localData.listeningStats);
-            setUnsubscribedAt(localData.unsubscribedAt || {});
-
-            console.log(`Loaded from localStorage: ${localData.podcasts.length} podcasts, ${localData.episodes.length} episodes`);
-          }
-        } catch (error) {
+      stopListening = onSnapshot(
+        doc(db, "users", user.uid),
+        (docSnap) => {
+          if (docSnap.exists()) applyCloudData(docSnap.data() as UserData, !merged);
+          finishInitialSync();
+        },
+        (error) => {
+          // Offline or refused: carry on with this device's copy
           console.error("Error loading from Firestore:", error);
-          // On error, fall back to localStorage
-          const savedPodcasts = localStorage.getItem("litecast-podcasts");
-          const savedEpisodes = localStorage.getItem("litecast-episodes");
-          const savedProgress = localStorage.getItem("litecast-progress");
-          const savedBookmarks = localStorage.getItem("litecast-bookmarks");
-          const savedPinned = localStorage.getItem("litecast-pinned");
-          const savedStats = localStorage.getItem("litecast-listening-stats");
-          const savedUnsubscribed = localStorage.getItem("litecast-unsubscribed");
-
-          if (savedPodcasts) setPodcasts(JSON.parse(savedPodcasts));
-          if (savedEpisodes) setEpisodes(JSON.parse(savedEpisodes));
-          if (savedProgress) setPlaybackProgress(JSON.parse(savedProgress));
-          if (savedBookmarks) setBookmarkedEpisodeIds(JSON.parse(savedBookmarks));
-          if (savedPinned) setPinnedPodcastIds(JSON.parse(savedPinned));
-          if (savedStats) setListeningStats(JSON.parse(savedStats));
-          if (savedUnsubscribed) setUnsubscribedAt(JSON.parse(savedUnsubscribed));
-        } finally {
-          setIsSyncing(false);
-          isSyncingRef.current = false;
+          finishInitialSync();
         }
-      } else {
-        // Not logged in - use localStorage
-        const savedPodcasts = localStorage.getItem("litecast-podcasts");
-        const savedEpisodes = localStorage.getItem("litecast-episodes");
-        const savedProgress = localStorage.getItem("litecast-progress");
-        const savedBookmarks = localStorage.getItem("litecast-bookmarks");
-        const savedPinned = localStorage.getItem("litecast-pinned");
-        const savedStats = localStorage.getItem("litecast-listening-stats");
-        const savedUnsubscribed = localStorage.getItem("litecast-unsubscribed");
-
-        if (savedPodcasts) setPodcasts(JSON.parse(savedPodcasts));
-        if (savedEpisodes) setEpisodes(JSON.parse(savedEpisodes));
-        if (savedProgress) setPlaybackProgress(JSON.parse(savedProgress));
-        if (savedBookmarks) setBookmarkedEpisodeIds(JSON.parse(savedBookmarks));
-        if (savedPinned) setPinnedPodcastIds(JSON.parse(savedPinned));
-        if (savedStats) setListeningStats(JSON.parse(savedStats));
-        if (savedUnsubscribed) setUnsubscribedAt(JSON.parse(savedUnsubscribed));
-      }
-
-      setIsHydrated(true);
+      );
     };
+    load();
 
-    loadData();
-  }, [user, authLoading]);
+    return () => stopListening?.();
+  }, [user, authLoading, applyCloudData]);
 
-  // Once loaded, check every subscribed feed for episodes we don't have yet.
-  // Stored episodes can be missing (a fresh browser loading from Firestore, which
-  // may hold none) or stale (new releases since the last fetch).
+  // Checks every subscribed feed for episodes we don't have yet: once loaded (stored
+  // episodes can be missing on a fresh device, or stale), then again when the app comes back
+  // to the foreground or has been open a while, since the apps rarely reload the page.
+  const refreshFeedsRef = useRef<() => void>(() => {});
+  const lastFeedRefreshRef = useRef(0);
+  const feedRefreshRunningRef = useRef(false);
   useEffect(() => {
-    if (!isHydrated || authLoading) return;
-    const refreshKey = user?.uid ?? "local";
-    if (refreshedForUserRef.current === refreshKey) return;
-    refreshedForUserRef.current = refreshKey;
+    refreshFeedsRef.current = async () => {
+      if (feedRefreshRunningRef.current) return;
+      const feeds = podcastsRef.current.filter((p) => p.feedUrl);
+      if (feeds.length === 0) return;
+      feedRefreshRunningRef.current = true;
+      lastFeedRefreshRef.current = Date.now();
 
-    const feeds = podcasts.filter((p) => p.feedUrl);
-    if (feeds.length === 0) return;
+      const refreshFeed = async (podcast: Podcast) => {
+        try {
+          const response = await fetch(episodesApiUrl(podcast.feedUrl, podcast.isPrivate));
+          const data = await response.json();
+          if (data.error || !data.episodes?.length) return;
 
-    let cancelled = false;
-    const refreshFeed = async (podcast: Podcast) => {
-      try {
-        const response = await fetch(episodesApiUrl(podcast.feedUrl, podcast.isPrivate));
-        const data = await response.json();
-        if (cancelled || data.error || !data.episodes?.length) return;
+          const fetched: Episode[] = data.episodes.map((ep: FeedEpisode) => toEpisode(ep, podcast));
+          setEpisodes((prev) => {
+            // Skip a show unsubscribed while its feed was loading
+            if (!podcastsRef.current.some((p) => p.id === podcast.id)) return prev;
+            const existingIds = new Set(prev.map((e) => e.id));
+            const missing = fetched.filter((ep) => !existingIds.has(ep.id));
+            return missing.length > 0 ? [...prev, ...missing] : prev;
+          });
+        } catch (error) {
+          console.error(`Failed to refresh episodes for ${podcast.title}:`, error);
+        }
+      };
 
-        const fetched: Episode[] = data.episodes.map((ep: FeedEpisode) => toEpisode(ep, podcast));
-        setEpisodes((prev) => {
-          const existingIds = new Set(prev.map((e) => e.id));
-          const missing = fetched.filter((ep) => !existingIds.has(ep.id));
-          return missing.length > 0 ? [...prev, ...missing] : prev;
-        });
-      } catch (error) {
-        console.error(`Failed to refresh episodes for ${podcast.title}:`, error);
-      }
-    };
-
-    const run = async () => {
       const queue = [...feeds];
       const workers = Array.from({ length: Math.min(FEED_REFRESH_CONCURRENCY, queue.length) }, async () => {
-        while (!cancelled && queue.length > 0) {
-          await refreshFeed(queue.shift()!);
-        }
+        while (queue.length > 0) await refreshFeed(queue.shift()!);
       });
       await Promise.all(workers);
-      if (!cancelled) console.log(`Refreshed episodes for ${feeds.length} podcasts`);
+      feedRefreshRunningRef.current = false;
+      console.log(`Refreshed episodes for ${feeds.length} podcasts`);
     };
-    run();
+  });
 
-    return () => {
-      cancelled = true;
-    };
-    // podcasts is read once per load; re-running on every change would refetch all feeds
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isHydrated, authLoading, user]);
-
-  // Listen for real-time updates from Firestore (for cross-device sync)
   useEffect(() => {
-    if (!user || !db) return;
+    // Wait for the cloud merge, so podcasts subscribed on other devices are included
+    if (!isHydrated || authLoading || isSyncing) return;
+    const refreshKey = user?.uid ?? "local";
+    if (refreshedForUserRef.current !== refreshKey) {
+      refreshedForUserRef.current = refreshKey;
+      refreshFeedsRef.current();
+    }
 
-    const unsubscribe = onSnapshot(doc(db, "users", user.uid), (docSnap) => {
-      // Don't update state during initial sync to avoid overwriting local data
-      if (docSnap.exists() && !isSyncingRef.current) {
-        const cloudData = docSnap.data() as UserData;
-
-        // Apply unsubscribes made on other devices, and add podcasts subscribed there
-        const log = mergeUnsubscribeLogs(unsubscribedAtRef.current, cloudData.unsubscribedAt);
-        setUnsubscribedAt(log);
-
-        const cloudPodcasts = (cloudData.podcasts || []).filter(p => !wasUnsubscribed(p, log));
-        const cloudPodcastIds = new Set(cloudPodcasts.map(p => p.id));
-        const removedHere = new Set(
-          podcastsRef.current.filter(p => wasUnsubscribed(p, log)).map(p => p.id)
-        );
-
-        setPodcasts(currentPodcasts => {
-          const localIds = new Set(currentPodcasts.map(p => p.id));
-          const newPodcasts = cloudPodcasts.filter(p => !localIds.has(p.id));
-          const kept = currentPodcasts.filter(p => !wasUnsubscribed(p, log));
-          if (newPodcasts.length === 0 && kept.length === currentPodcasts.length) return currentPodcasts;
-          return [...kept, ...newPodcasts];
-        });
-
-        // Don't overwrite episodes from cloud (local has full data)
-        // Only add cloud episodes we don't have, and drop removed podcasts' episodes
-        setEpisodes(currentEpisodes => {
-          const localEpisodeIds = new Set(currentEpisodes.map(e => e.id));
-          const newEpisodes = (cloudData.episodes || []).filter(
-            e => !localEpisodeIds.has(e.id) && cloudPodcastIds.has(e.podcastId)
-          );
-          const kept = currentEpisodes.filter(e => !removedHere.has(e.podcastId));
-          if (newEpisodes.length === 0 && kept.length === currentEpisodes.length) return currentEpisodes;
-          return [...kept, ...newEpisodes];
-        });
-
-        setPinnedPodcastIds(currentPinned => {
-          const kept = currentPinned.filter(id => !removedHere.has(id));
-          return kept.length === currentPinned.length ? currentPinned : kept;
-        });
-
-        // Merge playback progress from other devices: newest position per episode wins
-        setPlaybackProgress(currentProgress => mergeProgress(currentProgress, cloudData.playbackProgress));
-
-        // Merge bookmarks
-        setBookmarkedEpisodeIds(currentBookmarks => {
-          const merged = new Set([...currentBookmarks, ...(cloudData.bookmarkedEpisodeIds || [])]);
-          if (merged.size > currentBookmarks.length) {
-            return [...merged];
-          }
-          return currentBookmarks;
-        });
-      }
-    });
-
-    return () => unsubscribe();
-  }, [user]);
+    const refreshIfStale = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastFeedRefreshRef.current >= FEED_REFRESH_INTERVAL_MS) refreshFeedsRef.current();
+    };
+    document.addEventListener("visibilitychange", refreshIfStale);
+    const timer = setInterval(refreshIfStale, 60_000);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshIfStale);
+      clearInterval(timer);
+    };
+  }, [isHydrated, authLoading, isSyncing, user]);
 
   // Save to storage when state changes
   useEffect(() => {
@@ -591,6 +537,12 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
     // Recorded so other devices drop it too instead of syncing it back
     setUnsubscribedAt((prev) => ({ ...prev, [podcastId]: new Date().toISOString() }));
   };
+
+  const progressById = useMemo(
+    () => new Map(playbackProgress.map((p) => [p.episodeId, p])),
+    [playbackProgress]
+  );
+  const getProgress = (episodeId: string) => progressById.get(episodeId);
 
   const isSubscribed = (podcastId: string) => {
     return podcasts.some((p) => p.id === podcastId);
@@ -842,6 +794,7 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
         podcasts,
         episodes,
         playbackProgress,
+        getProgress,
         bookmarkedEpisodeIds,
         pinnedPodcastIds,
         listeningStats,

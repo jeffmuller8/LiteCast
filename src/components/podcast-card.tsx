@@ -22,29 +22,30 @@ export function PodcastCard({ podcast, newEpisodeCount = 0 }: PodcastCardProps) 
       href={`/podcast/${podcast.id}`}
       className="group block"
     >
-      <div className="relative mb-3">
-        <div className="relative aspect-square rounded-lg overflow-hidden border border-gray-300 dark:border-zinc-700 shadow-sm group-hover:shadow-md dark:shadow-black/10 dark:group-hover:shadow-black/20 transition-shadow">
+      <div className="relative mb-2">
+        <div className="relative aspect-square rounded-lg overflow-hidden bg-gray-200 dark:bg-zinc-800 border border-gray-300 dark:border-zinc-700 shadow-sm group-hover:shadow-md dark:shadow-black/10 dark:group-hover:shadow-black/20 transition-shadow">
+          {/* Thumbnail-sized copies: the feeds' originals are often 1400px+ and slow to decode */}
           <Image
             src={podcast.artworkUrl}
             alt={podcast.title}
             fill
+            sizes="160px"
             className="object-cover group-hover:scale-105 transition-transform duration-300"
-            unoptimized
           />
         </div>
         {newEpisodeCount > 0 && (
           <span
-            className="absolute -top-2 -right-2 min-w-[24px] h-6 px-1.5 flex items-center justify-center rounded-full bg-light-primary dark:bg-sky-600 text-white text-xs font-semibold shadow-md ring-2 ring-light-bg dark:ring-zinc-950"
+            className="absolute -top-2 -right-2 min-w-[22px] h-[22px] px-1.5 flex items-center justify-center rounded-full bg-light-primary dark:bg-sky-600 text-white text-xs font-semibold shadow-md ring-2 ring-light-bg dark:ring-zinc-950"
             aria-label={`${newEpisodeCount} new episode${newEpisodeCount === 1 ? "" : "s"}`}
           >
             {newEpisodeCount > 99 ? "99+" : newEpisodeCount}
           </span>
         )}
       </div>
-      <h3 className="font-medium text-light-text dark:text-white truncate group-hover:text-light-primary dark:group-hover:text-sky-400 transition-colors">
+      <h3 className="text-sm font-medium text-light-text dark:text-white truncate group-hover:text-light-primary dark:group-hover:text-sky-400 transition-colors">
         {podcast.title}
       </h3>
-      <p className="text-sm text-gray-500 dark:text-zinc-400 truncate">{podcast.author}</p>
+      <p className="text-xs text-gray-500 dark:text-zinc-400 truncate">{podcast.author}</p>
     </Link>
   );
 }
@@ -57,13 +58,13 @@ export function PodcastListRow({ podcast, newEpisodeCount = 0 }: PodcastCardProp
       href={`/podcast/${podcast.id}`}
       className="flex items-center gap-3 py-2.5 group"
     >
-      <div className="relative w-[50px] h-[50px] flex-shrink-0 rounded-lg overflow-hidden border border-gray-300 dark:border-zinc-700">
+      <div className="relative w-[50px] h-[50px] flex-shrink-0 rounded-lg overflow-hidden bg-gray-200 dark:bg-zinc-800 border border-gray-300 dark:border-zinc-700">
         <Image
           src={podcast.artworkUrl}
           alt={podcast.title}
           fill
+          sizes="50px"
           className="object-cover"
-          unoptimized
         />
       </div>
       <div className="flex-1 min-w-0">

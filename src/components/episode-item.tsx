@@ -4,11 +4,12 @@ import { useState, useRef, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Play, Pause, Download, MoreHorizontal, Bookmark, BookmarkCheck, ListPlus, UserMinus } from "lucide-react";
+import { Play, Pause, Download, MoreHorizontal, Bookmark, BookmarkCheck, ListPlus, ListMinus, UserMinus, Plus, Minus, Check } from "lucide-react";
 import { usePlayer } from "@/lib/player-context";
 import { useSubscriptions } from "@/lib/subscription-context";
 import { useToast } from "@/components/toast";
 import { sanitizeShowNotes } from "@/lib/sanitize-html";
+import { episodeStatus } from "@/lib/episode-status";
 
 interface Episode {
   id: string;
@@ -28,8 +29,10 @@ interface EpisodeItemProps {
   podcastTitle?: string;
   podcastArtworkUrl?: string;
   showPodcastInfo?: boolean;
-  progress?: number; // 0-100 percentage
+  // Tapping anywhere on the card plays the episode (In Progress)
+  tapToPlay?: boolean;
 }
+
 
 function formatDuration(seconds: number): string {
   if (!seconds || seconds <= 0) return "0:00";
@@ -48,6 +51,13 @@ function getDurationParts(seconds: number): { hours: number; minutes: number } {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   return { hours, minutes };
+}
+
+// "1 hr 5 min left", "12 min left"
+function formatTimeLeft(seconds: number): string {
+  const { hours, minutes } = getDurationParts(seconds);
+  if (hours > 0) return `${hours} hr ${minutes} min left`;
+  return minutes > 0 ? `${minutes} min left` : "Almost done";
 }
 
 function formatDate(dateString: string): string {
@@ -74,11 +84,11 @@ export function EpisodeItem({
   podcastTitle,
   podcastArtworkUrl,
   showPodcastInfo = false,
-  progress,
+  tapToPlay = false,
 }: EpisodeItemProps) {
   const router = useRouter();
-  const { play, currentEpisode, isPlaying, togglePlayPause, addToQueue } = usePlayer();
-  const { unsubscribe, toggleBookmark, isBookmarked } = useSubscriptions();
+  const { play, currentEpisode, isPlaying, togglePlayPause, addToQueue, isInQueue, removeEpisodeFromQueue } = usePlayer();
+  const { unsubscribe, toggleBookmark, isBookmarked, getProgress } = useSubscriptions();
   const { showToast } = useToast();
   const episodeIsBookmarked = isBookmarked(episode.id);
   const [showMenu, setShowMenu] = useState(false);
@@ -87,6 +97,13 @@ export function EpisodeItem({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const isCurrentEpisode = currentEpisode?.id === episode.id;
+  const inQueue = isInQueue(episode.id);
+
+  // Unplayed, in progress (with how far along) or played, from the saved listening position
+  const saved = getProgress(episode.id);
+  const status = episodeStatus(saved);
+  const listened = saved?.currentTime ?? 0;
+  const progress = episode.duration > 0 ? Math.min(100, Math.round((listened / episode.duration) * 100)) : 0;
 
   // Check if mobile (under md breakpoint)
   const isMobile = typeof window !== "undefined" && window.innerWidth < 768;
@@ -125,16 +142,30 @@ export function EpisodeItem({
     }
   };
 
-  const handleAddToQueue = () => {
-    const episodeWithInfo = {
-      ...episode,
-      podcastTitle: title,
-      podcastArtworkUrl: artworkUrl,
-    };
-
-    addToQueue(episodeWithInfo);
-    showToast(`Added "${episode.title}" to queue`);
+  const handleToggleQueue = () => {
+    if (inQueue) {
+      removeEpisodeFromQueue(episode.id);
+      showToast(`Removed "${episode.title}" from queue`);
+    } else {
+      addToQueue({
+        ...episode,
+        podcastTitle: title,
+        podcastArtworkUrl: artworkUrl,
+      });
+      showToast(`Added "${episode.title}" to queue`);
+    }
     setShowMenu(false);
+  };
+
+  // Card tap: play it, or open the player if it's already playing
+  const handleCardTap = (e: React.MouseEvent) => {
+    if (!tapToPlay) return;
+    if ((e.target as HTMLElement).closest("button, a, [data-no-tap]")) return;
+    if (isCurrentEpisode && isPlaying) {
+      if (isMobile) router.push("/player");
+      return;
+    }
+    handlePlay();
   };
 
   const handleUnsubscribeClick = () => {
@@ -151,14 +182,20 @@ export function EpisodeItem({
   };
 
   return (
-    <div className="group p-3 md:p-4 rounded-xl bg-light-surface/50 dark:bg-zinc-800/30 hover:bg-light-surface dark:hover:bg-zinc-800/60 transition-all border border-gray-300 dark:border-zinc-700 shadow-sm hover:shadow-md dark:shadow-black/10 dark:hover:shadow-black/20">
+    <div
+      onClick={handleCardTap}
+      className={`group p-3 md:p-4 rounded-xl ${tapToPlay ? "cursor-pointer" : ""} bg-light-surface/50 dark:bg-zinc-800/30 hover:bg-light-surface dark:hover:bg-zinc-800/60 transition-all border border-gray-300 dark:border-zinc-700 shadow-sm hover:shadow-md dark:shadow-black/10 dark:hover:shadow-black/20`}
+    >
       <div className="flex gap-3 md:gap-4">
         {/* Artwork */}
-        <div className="relative w-12 h-12 md:w-16 md:h-16 flex-shrink-0">
+        <div className="relative w-12 h-12 md:w-16 md:h-16 flex-shrink-0 rounded-lg bg-gray-200 dark:bg-zinc-800">
+          {/* sizes keeps the download thumbnail-sized; without it the browser fetches a
+              full-width image for every card, which is slow and pops in while scrolling */}
           <Image
             src={episode.artworkUrl || artworkUrl}
-            alt={episode.title}
+            alt=""
             fill
+            sizes="64px"
             className="rounded-lg object-cover"
           />
         </div>
@@ -177,20 +214,43 @@ export function EpisodeItem({
           {showPodcastInfo && !episode.podcastId && (
             <p className="text-xs text-light-primary dark:text-sky-400 font-medium mb-1">{title}</p>
           )}
-          <h3 className="font-medium text-light-text dark:text-white line-clamp-2 group-hover:text-light-primary dark:group-hover:text-sky-300 transition-colors">
+          <h3
+            className={`font-medium line-clamp-2 group-hover:text-light-primary dark:group-hover:text-sky-300 transition-colors ${
+              status === "played" ? "text-gray-500 dark:text-zinc-500" : "text-light-text dark:text-white"
+            }`}
+          >
             {episode.title}
           </h3>
-          <div className="flex items-center gap-2 mt-1 text-sm text-gray-500 dark:text-zinc-400">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-sm text-gray-500 dark:text-zinc-400">
             <span>{formatDate(episode.publishedAt)}</span>
-            {progress !== undefined && (
-              <>
-                <span>•</span>
-                <span className="text-light-primary dark:text-sky-400">{progress}% complete</span>
-              </>
+            <span aria-hidden="true">•</span>
+            {status === "unplayed" && (
+              <span className="inline-flex items-center gap-1.5 text-light-primary dark:text-sky-400 font-medium">
+                <span className="w-2 h-2 rounded-full bg-light-primary dark:bg-sky-400" aria-hidden="true" />
+                Unplayed
+              </span>
+            )}
+            {status === "in-progress" && (
+              <span className="text-light-primary dark:text-sky-400 font-medium">
+                {episode.duration > 0 ? formatTimeLeft(episode.duration - listened) : "In progress"}
+              </span>
+            )}
+            {status === "played" && (
+              <span className="inline-flex items-center gap-1">
+                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                Played
+              </span>
             )}
           </div>
-          {progress !== undefined && (
-            <div className="mt-2 h-1 bg-gray-300 dark:bg-zinc-700 rounded-full overflow-hidden">
+          {status === "in-progress" && (
+            <div
+              className="mt-2 h-1 bg-gray-300 dark:bg-zinc-700 rounded-full overflow-hidden"
+              role="progressbar"
+              aria-valuenow={progress}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label={`${progress}% listened`}
+            >
               <div
                 className="h-full bg-light-primary dark:bg-sky-500 rounded-full"
                 style={{ width: `${progress}%` }}
@@ -239,11 +299,11 @@ export function EpisodeItem({
             {showMenu && (
               <div className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-lg shadow-xl z-50 overflow-hidden">
                 <button
-                  onClick={handleAddToQueue}
+                  onClick={handleToggleQueue}
                   className="w-full px-4 py-2.5 text-left text-sm text-light-text dark:text-zinc-200 hover:bg-gray-100 dark:hover:bg-zinc-700 flex items-center gap-3 transition-colors"
                 >
-                  <ListPlus className="w-4 h-4" />
-                  Add to Queue
+                  {inQueue ? <ListMinus className="w-4 h-4" /> : <ListPlus className="w-4 h-4" />}
+                  {inQueue ? "Remove from Queue" : "Add to Queue"}
                 </button>
                 {episode.podcastId && (
                   <button
@@ -282,8 +342,22 @@ export function EpisodeItem({
               );
             })()}
           </div>
+          {/* Queue toggle on mobile; desktop has it in the ⋯ menu */}
+          <button
+            onClick={handleToggleQueue}
+            aria-pressed={inQueue}
+            aria-label={inQueue ? "Remove from queue" : "Add to queue"}
+            className={`md:hidden w-9 h-9 rounded-full flex items-center justify-center border transition-colors ${
+              inQueue
+                ? "bg-light-primary dark:bg-sky-600 border-light-primary dark:border-sky-600 text-white"
+                : "border-gray-300 dark:border-zinc-600 text-gray-600 dark:text-zinc-300"
+            }`}
+          >
+            {inQueue ? <Minus className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+          </button>
           <button
             onClick={handlePlay}
+            aria-label={isCurrentEpisode && isPlaying ? "Pause" : "Play"}
             className={`w-10 h-10 md:w-12 md:h-12 rounded-full flex items-center justify-center transition-all ${
               isCurrentEpisode && isPlaying
                 ? "bg-light-primary dark:bg-sky-600 text-white"
@@ -303,6 +377,7 @@ export function EpisodeItem({
       {!isExpanded ? (
         <>
           <p
+            data-no-tap
             onClick={() => setIsExpanded(true)}
             className="mt-3 text-sm text-gray-500 dark:text-zinc-400 cursor-pointer hover:text-gray-600 dark:hover:text-zinc-300 transition-colors line-clamp-2"
           >
@@ -320,6 +395,7 @@ export function EpisodeItem({
       ) : (
         <>
           <div
+            data-no-tap
             onClick={(e) => {
               // Don't collapse if clicking a link
               if ((e.target as HTMLElement).tagName !== 'A') {
@@ -340,7 +416,7 @@ export function EpisodeItem({
 
       {/* Unsubscribe Confirmation Modal */}
       {showUnsubscribeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
+        <div data-no-tap className="fixed inset-0 z-50 flex items-center justify-center">
           {/* Backdrop */}
           <div
             className="absolute inset-0 bg-black/60 backdrop-blur-sm"

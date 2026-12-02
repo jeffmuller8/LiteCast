@@ -62,12 +62,13 @@ export default function LibraryPage() {
             <PodcastListRow key={podcast.id} podcast={podcast} newEpisodeCount={getNewEpisodeCount(podcast.id)} />
           ))}
         </div>
-        <div className="hidden md:grid grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-6">
+        <div className="hidden md:grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-4">
           {sortedPodcasts.map((podcast, index) => (
             <div
               key={podcast.id}
               className="animate-fadeIn"
-              style={{ animationDelay: `${index * 60}ms` }}
+              // Only the first few stagger in; the rest appear together
+              style={{ animationDelay: `${Math.min(index, 8) * 40}ms` }}
             >
               <PodcastCard podcast={podcast} newEpisodeCount={getNewEpisodeCount(podcast.id)} />
             </div>

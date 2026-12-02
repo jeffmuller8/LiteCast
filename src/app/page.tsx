@@ -173,7 +173,7 @@ export default function Home() {
                 <div
                   key={episode.id}
                   className="animate-slideDown"
-                  style={{ animationDelay: `${index * 50}ms` }}
+                  style={{ animationDelay: `${Math.min(index, 8) * 50}ms` }}
                 >
                   <EpisodeItem
                     episode={episode}
@@ -210,12 +210,12 @@ export default function Home() {
                 <div
                   key={episode.id}
                   className="animate-slideDown"
-                  style={{ animationDelay: `${index * 50}ms` }}
+                  style={{ animationDelay: `${Math.min(index, 8) * 50}ms` }}
                 >
                   <EpisodeItem
                     episode={episode}
                     showPodcastInfo
-                    progress={episode.progress}
+                    tapToPlay
                   />
                 </div>
               ))

@@ -36,6 +36,8 @@ interface PlayerContextType extends PlayerState {
   addToQueue: (episode: Episode) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   removeFromQueue: (index: number) => void;
+  isInQueue: (episodeId: string) => boolean;
+  removeEpisodeFromQueue: (episodeId: string) => void;
   playNext: () => void;
   playPrevious: () => void;
   togglePlayPause: () => void;
@@ -785,9 +787,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   };
 
   const addToQueue = (episode: Episode) => {
+    setState((s) => {
+      // Already up next
+      if (s.queue.slice(s.queueIndex + 1).some((e) => e.id === episode.id)) return s;
+      return { ...s, queue: [...s.queue, episode] };
+    });
+  };
+
+  // Whether the episode is waiting in Up Next (not counting the one playing)
+  const isInQueue = (episodeId: string) =>
+    state.queue.slice(state.queueIndex + 1).some((e) => e.id === episodeId);
+
+  const removeEpisodeFromQueue = (episodeId: string) => {
     setState((s) => ({
       ...s,
-      queue: [...s.queue, episode],
+      queue: s.queue.filter((e, i) => i <= s.queueIndex || e.id !== episodeId),
     }));
   };
 
@@ -829,6 +843,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         addToQueue,
         reorderQueue,
         removeFromQueue,
+        isInQueue,
+        removeEpisodeFromQueue,
         playNext,
         playPrevious,
         togglePlayPause,

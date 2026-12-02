@@ -122,6 +122,30 @@ async function fetchEpisodesFromPodcastIndex(feedUrl: string, maxEpisodes: numbe
   }));
 }
 
+// How long to wait on a feed before answering with Podcast Index's copy alone
+const RSS_TIMEOUT_MS = 6000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`Timed out after ${ms}ms`)), ms)),
+  ]);
+}
+
+type ParsedEpisode = { id: string; title: string; publishedAt: string };
+
+// Podcast Index's episodes plus any newer ones only the feed has, newest first. Podcast
+// Index's copy wins when both have an episode (matched by id or title), so ids stay the
+// same as the ones already saved in people's libraries.
+function mergeEpisodes<T extends ParsedEpisode>(fromFeed: T[], fromIndex: T[], max: number): T[] {
+  const ids = new Set(fromIndex.map((ep) => ep.id));
+  const titles = new Set(fromIndex.map((ep) => ep.title.trim().toLowerCase()));
+  const feedOnly = fromFeed.filter((ep) => !ids.has(ep.id) && !titles.has(ep.title.trim().toLowerCase()));
+  return [...fromIndex, ...feedOnly]
+    .sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
+    .slice(0, max);
+}
+
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
   const url = searchParams.get("url");
@@ -140,15 +164,23 @@ export async function GET(request: NextRequest) {
   try {
     let episodes;
 
-    // Use Podcast Index for public feeds when configured, falling back to the feed itself
-    // when Podcast Index doesn't know it; private feeds always read the feed directly
     if (!isPrivate && API_KEY && API_SECRET) {
-      try {
-        episodes = await fetchEpisodesFromPodcastIndex(url, maxEpisodes);
-      } catch (error) {
-        console.warn("Podcast Index lookup failed, reading feed directly:", error instanceof Error ? error.message : error);
+      // Podcast Index is only as fresh as its last crawl, so read the feed itself at the same
+      // time and add any newer episodes it has (Podcast Index alone if the feed is slow or down)
+      const [indexed, direct] = await Promise.allSettled([
+        fetchEpisodesFromPodcastIndex(url, maxEpisodes),
+        withTimeout(fetchEpisodesFromRSS(url, maxEpisodes), RSS_TIMEOUT_MS),
+      ]);
+      if (indexed.status === "rejected") {
+        console.warn("Podcast Index lookup failed:", indexed.reason instanceof Error ? indexed.reason.message : indexed.reason);
       }
+      episodes = mergeEpisodes(
+        direct.status === "fulfilled" ? direct.value : [],
+        indexed.status === "fulfilled" ? indexed.value : [],
+        maxEpisodes
+      );
     }
+    // Private feeds always read the feed directly
     if (!episodes || episodes.length === 0) {
       episodes = await fetchEpisodesFromRSS(url, maxEpisodes);
     }
