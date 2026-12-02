@@ -16,7 +16,9 @@
     </style>
 
 
+    <!-- System splash: the launcher icon on navy, then MainActivity shows the photo -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="android:background">@drawable/splash</item>
+        <item name="android:background">@color/splash_background</item>
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
     </style>
 </resources>

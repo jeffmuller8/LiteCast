@@ -6,6 +6,7 @@ import Image from "next/image";
 import { EpisodeItem } from "@/components/episode-item";
 import { useSubscriptions, NewReleasesSortOption } from "@/lib/subscription-context";
 import { SortDropdown, type SortOption } from "@/components/sort-dropdown";
+import { RefreshButton } from "@/components/refresh-button";
 import { usePlayer } from "@/lib/player-context";
 import { Tooltip } from "@/components/tooltip";
 import { Search, Headphones, ListMusic, Play, GripVertical, X, Clock, Pin, TrendingUp, ArrowUpAZ } from "lucide-react";
@@ -161,10 +162,13 @@ export default function Home() {
         <div className="px-4 md:px-8 pt-[5px] md:pt-2.5 pb-4 md:pb-8">
         {activeTab === "new-releases" && (
           <div key={`new-releases-${animationKey}`} className="space-y-3">
-            {/* Sort Dropdown */}
-            {newReleases.length > 0 && (
-              <div className="flex justify-end mb-2">
-                <SortDropdown options={SORT_OPTIONS} value={sortBy} onChange={setSortBy} />
+            {/* Refresh and sort */}
+            {hasPodcasts && (
+              <div className="flex justify-end gap-1 mb-2">
+                <RefreshButton />
+                {newReleases.length > 0 && (
+                  <SortDropdown options={SORT_OPTIONS} value={sortBy} onChange={setSortBy} />
+                )}
               </div>
             )}
 

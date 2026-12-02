@@ -66,6 +66,9 @@ interface SubscriptionContextType {
   pinnedPodcastIds: string[];
   listeningStats: ListeningStats[];
   isHydrated: boolean;
+  // Checks every subscribed feed for new episodes now
+  refreshEpisodes: () => Promise<FeedRefreshResult>;
+  isRefreshingFeeds: boolean;
   subscribe: (podcast: Podcast, feedUrl: string) => Promise<boolean>;
   unsubscribe: (podcastId: string) => void;
   isSubscribed: (podcastId: string) => boolean;
@@ -82,6 +85,11 @@ interface SubscriptionContextType {
   isPinned: (podcastId: string) => boolean;
   recordPlay: (podcastId: string, duration: number) => void;
   getListeningStats: (podcastId: string) => ListeningStats | undefined;
+}
+
+export interface FeedRefreshResult {
+  checked: number; // podcasts checked
+  added: number; // new episodes found
 }
 
 export type NewReleasesSortOption = "newest" | "pinned" | "most-listened" | "oldest" | "a-z";
@@ -191,6 +199,7 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
   const [unsubscribedAt, setUnsubscribedAt] = useState<UnsubscribeLog>({});
   const unsubscribedAtRef = useRef<UnsubscribeLog>({});
   const podcastsRef = useRef<Podcast[]>([]);
+  const episodesRef = useRef<Episode[]>([]);
   const [isHydrated, setIsHydrated] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -201,7 +210,8 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     unsubscribedAtRef.current = unsubscribedAt;
     podcastsRef.current = podcasts;
-  }, [unsubscribedAt, podcasts]);
+    episodesRef.current = episodes;
+  }, [unsubscribedAt, podcasts, episodes]);
 
   // Save to Firestore when user is logged in
   const saveToFirestore = useCallback(async (data: UserData) => {
@@ -395,16 +405,28 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
   // Checks every subscribed feed for episodes we don't have yet: once loaded (stored
   // episodes can be missing on a fresh device, or stale), then again when the app comes back
   // to the foreground or has been open a while, since the apps rarely reload the page.
-  const refreshFeedsRef = useRef<() => void>(() => {});
+  const refreshFeedsRef = useRef<() => Promise<FeedRefreshResult>>(async () => ({ checked: 0, added: 0 }));
   const lastFeedRefreshRef = useRef(0);
-  const feedRefreshRunningRef = useRef(false);
+  // The check in progress, so a refresh button pressed during an automatic check waits for it
+  const feedRefreshRef = useRef<Promise<FeedRefreshResult> | null>(null);
+  const [isRefreshingFeeds, setIsRefreshingFeeds] = useState(false);
   useEffect(() => {
-    refreshFeedsRef.current = async () => {
-      if (feedRefreshRunningRef.current) return;
+    refreshFeedsRef.current = () => {
+      if (feedRefreshRef.current) return feedRefreshRef.current;
       const feeds = podcastsRef.current.filter((p) => p.feedUrl);
-      if (feeds.length === 0) return;
-      feedRefreshRunningRef.current = true;
+      if (feeds.length === 0) return Promise.resolve({ checked: 0, added: 0 });
+      feedRefreshRef.current = runFeedRefresh(feeds).finally(() => {
+        feedRefreshRef.current = null;
+        setIsRefreshingFeeds(false);
+      });
+      return feedRefreshRef.current;
+    };
+    const runFeedRefresh = async (feeds: Podcast[]): Promise<FeedRefreshResult> => {
+      setIsRefreshingFeeds(true);
       lastFeedRefreshRef.current = Date.now();
+      // Ids already here or added by this check, to count what's new
+      const knownIds = new Set(episodesRef.current.map((e) => e.id));
+      let added = 0;
 
       const refreshFeed = async (podcast: Podcast) => {
         try {
@@ -413,6 +435,12 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
           if (data.error || !data.episodes?.length) return;
 
           const fetched: Episode[] = data.episodes.map((ep: FeedEpisode) => toEpisode(ep, podcast));
+          for (const ep of fetched) {
+            if (!knownIds.has(ep.id)) {
+              knownIds.add(ep.id);
+              added++;
+            }
+          }
           setEpisodes((prev) => {
             // Skip a show unsubscribed while its feed was loading
             if (!podcastsRef.current.some((p) => p.id === podcast.id)) return prev;
@@ -430,10 +458,13 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
         while (queue.length > 0) await refreshFeed(queue.shift()!);
       });
       await Promise.all(workers);
-      feedRefreshRunningRef.current = false;
-      console.log(`Refreshed episodes for ${feeds.length} podcasts`);
+      console.log(`Refreshed episodes for ${feeds.length} podcasts, ${added} new`);
+      return { checked: feeds.length, added };
     };
   });
+
+  // Check every feed now (the refresh buttons)
+  const refreshEpisodes = useCallback(() => refreshFeedsRef.current(), []);
 
   useEffect(() => {
     // Wait for the cloud merge, so podcasts subscribed on other devices are included
@@ -799,6 +830,8 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
         pinnedPodcastIds,
         listeningStats,
         isHydrated,
+        refreshEpisodes,
+        isRefreshingFeeds,
         subscribe,
         unsubscribe,
         isSubscribed,

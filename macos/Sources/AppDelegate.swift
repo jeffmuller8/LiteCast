@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         window.title = "Cast Lite"
         window.minSize = NSSize(width: 420, height: 560)
-        window.contentView = bridge.webView
+        window.contentView = makeContentView()
         window.delegate = self
         window.center()
         window.setFrameAutosaveName("LiteCastMainWindow")
@@ -27,6 +27,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.mainMenu = makeMainMenu()
         bridge.loadSite()
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // The web view, with the splash photo over it until the first page has loaded
+    private func makeContentView() -> NSView {
+        let container = NSView()
+        bridge.webView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(bridge.webView)
+
+        let splash = NSImageView()
+        splash.wantsLayer = true
+        splash.layer?.backgroundColor = NSColor(red: 0x02 / 255, green: 0x33 / 255, blue: 0x5E / 255, alpha: 1).cgColor
+        splash.imageScaling = .scaleProportionallyUpOrDown
+        if let url = Bundle.main.url(forResource: "Splash", withExtension: "webp") {
+            splash.image = NSImage(contentsOf: url)
+        }
+        splash.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(splash)
+
+        for view in [bridge.webView, splash] as [NSView] {
+            NSLayoutConstraint.activate([
+                view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                view.topAnchor.constraint(equalTo: container.topAnchor),
+                view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            ])
+        }
+
+        // At least 1.2s so it doesn't just flash, at most 8s if the site is slow
+        let shownAt = Date()
+        var hidden = false
+        let hide = {
+            guard !hidden else { return }
+            hidden = true
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.3
+                splash.animator().alphaValue = 0
+            }, completionHandler: { splash.removeFromSuperview() })
+        }
+        bridge.onPageLoaded = { [weak self] in
+            self?.bridge.onPageLoaded = nil
+            let wait = max(0, 1.2 - Date().timeIntervalSince(shownAt))
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: hide)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: hide)
+        return container
     }
 
     // Closing the window hides it so an episode keeps playing; the Dock icon brings it back

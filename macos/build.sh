@@ -23,6 +23,7 @@ lipo -create -output "$APP/Contents/MacOS/LiteCast" "$OUT/LiteCast-arm64" "$OUT/
 
 cp Info.plist "$APP/Contents/Info.plist"
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp Splash.webp "$APP/Contents/Resources/Splash.webp"
 if [ -n "${LITECAST_URL:-}" ]; then
   /usr/libexec/PlistBuddy -c "Set :LiteCastURL $LITECAST_URL" "$APP/Contents/Info.plist"
 fi

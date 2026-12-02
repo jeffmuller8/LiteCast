@@ -4,6 +4,7 @@ import { useState } from "react";
 import { PodcastCard, PodcastListRow } from "@/components/podcast-card";
 import { SortDropdown, type SortOption } from "@/components/sort-dropdown";
 import { AddPodcastLinkButton } from "@/components/add-podcast-link";
+import { RefreshButton } from "@/components/refresh-button";
 import { useSubscriptions, NewReleasesSortOption } from "@/lib/subscription-context";
 import { Library, Loader2, Clock, Pin, TrendingUp, ArrowUpAZ } from "lucide-react";
 
@@ -46,6 +47,7 @@ export default function LibraryPage() {
         {/* An empty library shows the button in its empty state instead */}
         {podcasts.length > 0 && (
           <div className="flex items-center gap-2 ml-auto">
+            <RefreshButton />
             <AddPodcastLinkButton />
             {podcasts.length > 1 && (
               <SortDropdown options={SORT_OPTIONS} value={sortBy} onChange={setSortBy} />

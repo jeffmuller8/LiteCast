@@ -8,6 +8,8 @@ final class WebBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDe
     let webView: WKWebView
     let audio = AudioPlayer()
     let auth: AuthBridge
+    /// Called when a page finishes loading (hides the splash)
+    var onPageLoaded: (() -> Void)?
     private let site: URL
 
     private static let bridgeScript = """
@@ -178,6 +180,10 @@ final class WebBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDe
             }
         }
         return nil
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        onPageLoaded?()
     }
 
     // Offline or the site is down: show a short message with a retry
