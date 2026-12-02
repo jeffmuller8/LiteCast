@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { usePlayer } from "@/lib/player-context";
 import { useSubscriptions } from "@/lib/subscription-context";
@@ -8,6 +8,35 @@ import { formatDuration } from "@/lib/mock-data";
 import { Play, Pause, RotateCcw, RotateCw, Volume2, VolumeX, ListMusic, X, FileText, Loader2, ChevronUp, ChevronDown, Maximize2 } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
+
+// Whether the mobile player is collapsed to a single row; remembered in localStorage and read
+// through useSyncExternalStore so server and client renders agree (expanded on the server)
+const MOBILE_MINIMIZED_KEY = "litecast-mini-player-minimized";
+const minimizedListeners = new Set<() => void>();
+function subscribeMinimized(onChange: () => void) {
+  minimizedListeners.add(onChange);
+  return () => {
+    minimizedListeners.delete(onChange);
+  };
+}
+function readMinimized() {
+  try {
+    return localStorage.getItem(MOBILE_MINIMIZED_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+function setMinimized(minimized: boolean) {
+  try {
+    localStorage.setItem(MOBILE_MINIMIZED_KEY, String(minimized));
+  } catch {
+    // Storage unavailable; the choice lasts until the page reloads
+  }
+  minimizedListeners.forEach((notify) => notify());
+}
+
+// A vertical swipe at least this far collapses or expands the mobile player
+const SWIPE_PX = 40;
 
 interface TranscriptSegment {
   start: number;
@@ -44,7 +73,9 @@ export function MiniPlayer() {
   const lastRecordedEpisodeRef = useRef<string | null>(null);
   const [showTranscript, setShowTranscript] = useState(false);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
-  const [mobileExpanded, setMobileExpanded] = useState(true);
+  const minimized = useSyncExternalStore(subscribeMinimized, readMinimized, () => false);
+  const mobilePlayerRef = useRef<HTMLDivElement>(null);
+  const swipeStartYRef = useRef<number | null>(null);
 
   const speedOptions = [2, 1.5, 1.25, 1, 0.5];
   const [transcript, setTranscript] = useState<TranscriptSegment[]>([]);
@@ -119,6 +150,26 @@ export function MiniPlayer() {
     }
   }, [showSpeedMenu]);
 
+  // Pad the page by the mobile player's height (it changes when minimized), so the end of a
+  // list isn't hidden behind it. Read by the layout's <main> as --mobile-player-height.
+  const playerShown = pathname !== "/player" && !!currentEpisode;
+  useEffect(() => {
+    const root = document.documentElement;
+    const el = mobilePlayerRef.current;
+    if (!playerShown || !el) {
+      root.style.setProperty("--mobile-player-height", "0px");
+      return;
+    }
+    const update = () => root.style.setProperty("--mobile-player-height", `${el.offsetHeight}px`);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      root.style.setProperty("--mobile-player-height", "0px");
+    };
+  }, [playerShown, minimized]);
+
   // Find current active segment
   const activeSegmentIndex = transcript.findIndex(
     (seg) => currentTime >= seg.start && (seg.end === 0 || currentTime < seg.end)
@@ -145,6 +196,70 @@ export function MiniPlayer() {
   };
 
   const hasTranscript = !!currentEpisode.transcriptUrl;
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    swipeStartYRef.current = e.touches[0].clientY;
+  };
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    const startY = swipeStartYRef.current;
+    swipeStartYRef.current = null;
+    if (startY === null) return;
+    const dy = e.changedTouches[0].clientY - startY;
+    if (dy > SWIPE_PX && !minimized) collapse();
+    else if (dy < -SWIPE_PX && minimized) setMinimized(false);
+  };
+  const collapse = () => {
+    setShowQueue(false);
+    setShowSpeedMenu(false);
+    setMinimized(true);
+  };
+
+  // Mobile player collapsed to one row: progress, episode, play/pause, expand
+  const renderMobileMinimized = () => (
+    <div
+      ref={mobilePlayerRef}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      className="md:hidden bg-light-surface dark:bg-zinc-900 border-t border-gray-200 dark:border-zinc-800 fixed bottom-16 left-0 right-0 z-50"
+    >
+      <div className="h-0.5 bg-gray-300 dark:bg-zinc-800" aria-hidden="true">
+        <div className="h-full bg-[#D18D04]" style={{ width: `${progress}%` }} />
+      </div>
+      <div className="flex items-center gap-2 pl-3 pr-1 py-2">
+        <button
+          onClick={() => router.push("/player")}
+          className="flex items-center gap-3 flex-1 min-w-0 text-left"
+          aria-label="Open player"
+        >
+          <Image
+            src={currentEpisode.podcastArtworkUrl}
+            alt=""
+            width={40}
+            height={40}
+            className="rounded-md flex-shrink-0"
+          />
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-light-text dark:text-white truncate">{currentEpisode.title}</p>
+            <p className="text-xs text-gray-500 dark:text-zinc-400 truncate">{currentEpisode.podcastTitle}</p>
+          </div>
+        </button>
+        <button
+          onClick={togglePlayPause}
+          aria-label={isPlaying ? "Pause" : "Play"}
+          className="w-10 h-10 flex-shrink-0 flex items-center justify-center bg-light-primary dark:bg-sky-600 rounded-full text-white"
+        >
+          {isPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 ml-0.5" />}
+        </button>
+        <button
+          onClick={() => setMinimized(false)}
+          aria-label="Expand player"
+          className="p-2 text-gray-500 dark:text-zinc-400"
+        >
+          <ChevronUp className="w-5 h-5" />
+        </button>
+      </div>
+    </div>
+  );
 
   // Mobile expanded player view
   const renderMobileExpanded = () => (
@@ -248,7 +363,12 @@ export function MiniPlayer() {
       )}
 
       {/* Mini Player */}
-      <div className="md:hidden bg-light-surface dark:bg-zinc-900 border-t border-gray-200 dark:border-zinc-800 fixed bottom-16 left-0 right-0 z-50">
+      <div
+        ref={mobilePlayerRef}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        className="md:hidden bg-light-surface dark:bg-zinc-900 border-t border-gray-200 dark:border-zinc-800 fixed bottom-16 left-0 right-0 z-50"
+      >
 
       {/* Episode Info Row */}
       <div className="flex items-center gap-3 p-3 border-b border-gray-100 dark:border-zinc-800">
@@ -279,6 +399,13 @@ export function MiniPlayer() {
           <div>{formatDuration(Math.floor(currentTime))}</div>
           <div className="text-gray-400 dark:text-zinc-500">/ {formatDuration(duration)}</div>
         </div>
+        <button
+          onClick={collapse}
+          aria-label="Minimize player"
+          className="-mr-1 p-2 text-gray-500 dark:text-zinc-400"
+        >
+          <ChevronDown className="w-5 h-5" />
+        </button>
       </div>
 
       {/* Progress bar */}
@@ -771,7 +898,7 @@ export function MiniPlayer() {
 
   return (
     <>
-      {renderMobileExpanded()}
+      {minimized ? renderMobileMinimized() : renderMobileExpanded()}
       {renderDesktop()}
     </>
   );

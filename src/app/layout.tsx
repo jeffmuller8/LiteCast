@@ -43,8 +43,8 @@ export default function RootLayout({
                     <Sidebar />
                   </div>
                   <div className="flex-1 flex flex-col overflow-hidden">
-                    {/* Add bottom padding on mobile for nav + mini-player */}
-                    <main className="flex-1 overflow-y-auto pb-32 md:pb-0">{children}</main>
+                    {/* Bottom padding on mobile for the nav bar plus the mini-player (its height, set by MiniPlayer) */}
+                    <main className="flex-1 overflow-y-auto pb-[calc(4rem+var(--mobile-player-height,0px))] md:pb-0">{children}</main>
                     <MiniPlayer />
                   </div>
                   {/* Mobile Bottom Nav */}
