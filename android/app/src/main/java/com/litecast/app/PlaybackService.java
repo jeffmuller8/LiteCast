@@ -121,6 +121,7 @@ public class PlaybackService extends MediaLibraryService {
                     JSONObject finished = LibraryCatalog.episode(PlaybackService.this, previousMediaId);
                     double duration = finished != null ? finished.optDouble("duration", 0) : 0;
                     ListenProgress.record(PlaybackService.this, previousMediaId, duration, true);
+                    CloudProgress.schedule(PlaybackService.this, 3_000);
                 }
                 previousMediaId = item != null ? item.mediaId : null;
                 if (item == null || reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return;
@@ -167,6 +168,8 @@ public class PlaybackService extends MediaLibraryService {
         double position = player.getCurrentPosition() / 1000.0;
         if (!completed && position < 1) return;
         ListenProgress.record(this, item.mediaId, position, completed);
+        // To the account soon after a pause or finish, and about once a minute while playing
+        CloudProgress.schedule(this, player.isPlaying() ? 60_000 : 3_000);
     }
 
     private boolean isOwnApp(MediaSession.ControllerInfo controller) {

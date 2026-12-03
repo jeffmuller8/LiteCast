@@ -9,7 +9,8 @@ import {
   signInWithPopup,
   signOut as firebaseSignOut,
 } from "firebase/auth";
-import { auth, googleProvider } from "./firebase";
+import { app, auth, googleProvider } from "./firebase";
+import { isAndroidApp, setCarSyncAccount } from "./native-audio";
 import { hasNativeAuth, nativeGoogleSignIn, nativeSignOut } from "./native-auth";
 
 interface AuthContextType {
@@ -35,6 +36,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setUser(user);
       setLoading(false);
+      // The Android player saves listening in the car to the account itself, even when this
+      // page isn't running
+      if (isAndroidApp()) {
+        const options = app?.options;
+        setCarSyncAccount(
+          user && options?.apiKey && options.projectId
+            ? { apiKey: options.apiKey, projectId: options.projectId, uid: user.uid, refreshToken: user.refreshToken }
+            : null
+        ).catch((e) => console.warn("Couldn't share sign-in with the player:", e));
+      }
     });
 
     return () => unsubscribe();

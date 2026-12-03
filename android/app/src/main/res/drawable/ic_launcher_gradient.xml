@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Launcher icon background: the site's navy, as on the Mac icon -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <gradient
-        android:angle="270"
-        android:startColor="#0B518D"
-        android:endColor="#02335E" />
+    <solid android:color="#02335E" />
 </shape>

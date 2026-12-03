@@ -12,7 +12,7 @@ rm -rf "$APP" "$OUT/dmg" "$DMG"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 if [ ! -f AppIcon.icns ]; then
-  swift scripts/make-icon.swift ../website/logo-sticker.svg "$OUT/AppIcon.iconset"
+  swift scripts/make-icon.swift ../website/logo-icon.svg "$OUT/AppIcon.iconset"
   iconutil -c icns "$OUT/AppIcon.iconset" -o AppIcon.icns
 fi
 

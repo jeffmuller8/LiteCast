@@ -279,6 +279,15 @@ public class LiteCastAudioPlugin extends Plugin {
         }
     }
 
+    // The page's Firebase sign-in ({apiKey, projectId, uid, refreshToken}), so the player can
+    // upload listening in the car itself; sent without uid on sign-out
+    @PluginMethod
+    public void setSyncAccount(PluginCall call) {
+        String uid = call.getString("uid");
+        CloudProgress.setAccount(getContext(), uid == null || uid.isEmpty() ? null : call.getData());
+        call.resolve();
+    }
+
     // Positions the player recorded itself (listening in the car), for the page to save
     @PluginMethod
     public void takeProgress(PluginCall call) {

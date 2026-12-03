@@ -5,8 +5,9 @@ import { PodcastCard, PodcastListRow } from "@/components/podcast-card";
 import { SortDropdown, type SortOption } from "@/components/sort-dropdown";
 import { AddPodcastLinkButton } from "@/components/add-podcast-link";
 import { RefreshButton } from "@/components/refresh-button";
+import { LibrarySearch } from "@/components/library-search";
 import { useSubscriptions, NewReleasesSortOption } from "@/lib/subscription-context";
-import { Library, Loader2, Clock, Pin, TrendingUp, ArrowUpAZ } from "lucide-react";
+import { Library, Loader2, SearchX, Clock, Pin, TrendingUp, ArrowUpAZ } from "lucide-react";
 
 const SORT_OPTIONS: SortOption<NewReleasesSortOption>[] = [
   { value: "newest", label: "Newest", icon: Clock, description: "Shows with the most recent episode first" },
@@ -19,7 +20,12 @@ const SORT_OPTIONS: SortOption<NewReleasesSortOption>[] = [
 export default function LibraryPage() {
   const { podcasts, isHydrated, getNewEpisodeCount, getSortedPodcasts } = useSubscriptions();
   const [sortBy, setSortBy] = useState<NewReleasesSortOption>("newest");
-  const sortedPodcasts = getSortedPodcasts(sortBy);
+  const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const needle = query.trim().toLowerCase();
+  const sortedPodcasts = getSortedPodcasts(sortBy).filter(
+    (p) => !needle || p.title.toLowerCase().includes(needle) || p.author?.toLowerCase().includes(needle)
+  );
 
   if (!isHydrated) {
     return (
@@ -46,18 +52,27 @@ export default function LibraryPage() {
         </div>
         {/* An empty library shows the button in its empty state instead */}
         {podcasts.length > 0 && (
-          <div className="flex items-center gap-2 ml-auto">
-            <RefreshButton />
-            <AddPodcastLinkButton />
-            {podcasts.length > 1 && (
-              <SortDropdown options={SORT_OPTIONS} value={sortBy} onChange={setSortBy} />
-            )}
+          <div className={`flex items-center gap-2 ml-auto ${searchOpen ? "w-full sm:w-auto" : ""}`}>
+            <LibrarySearch value={query} onChange={setQuery} onOpenChange={setSearchOpen} />
+            {/* On phones an open search box has the row to itself */}
+            <div className={`${searchOpen ? "hidden sm:flex" : "flex"} items-center gap-2`}>
+              <RefreshButton />
+              <AddPodcastLinkButton />
+              {podcasts.length > 1 && (
+                <SortDropdown options={SORT_OPTIONS} value={sortBy} onChange={setSortBy} />
+              )}
+            </div>
           </div>
         )}
       </div>
 
       {/* Podcasts: compact list on mobile, artwork grid from md up */}
-      {podcasts.length > 0 ? (
+      {podcasts.length > 0 && sortedPodcasts.length === 0 ? (
+        <div className="flex flex-col items-center justify-center py-16 text-center animate-fadeIn">
+          <SearchX className="w-12 h-12 text-gray-300 dark:text-zinc-700 mb-3" />
+          <p className="text-gray-500 dark:text-zinc-400">No shows match &ldquo;{query.trim()}&rdquo;</p>
+        </div>
+      ) : podcasts.length > 0 ? (
         <>
         <div className="md:hidden divide-y divide-gray-200 dark:divide-zinc-800 animate-fadeIn">
           {sortedPodcasts.map((podcast) => (

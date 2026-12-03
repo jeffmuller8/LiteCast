@@ -12,7 +12,8 @@ import org.json.JSONObject;
 /**
  * Listening positions the player records itself, so listening in the car counts even when the
  * app's page isn't running. The web layer takes them (LiteCastAudio.takeProgress) and saves
- * them like its own. Also remembers the last episode, for "resume" from the car.
+ * them like its own, and CloudProgress uploads them to the account directly in case the page
+ * isn't opened for a while. Also remembers the last episode, for "resume" from the car.
  */
 final class ListenProgress {
 
@@ -25,7 +26,7 @@ final class ListenProgress {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    static void record(Context context, String episodeId, double position, boolean completed) {
+    static synchronized void record(Context context, String episodeId, double position, boolean completed) {
         try {
             JSONObject entry = new JSONObject()
                 .put("t", position)
@@ -34,6 +35,32 @@ final class ListenProgress {
             prefs(context).edit().putString(episodeId, entry.toString()).apply();
         } catch (JSONException ignored) {
             // Not reachable with these values
+        }
+    }
+
+    /** Recorded positions not yet uploaded to the account: episodeId -> {t, done, at}. */
+    static synchronized Map<String, JSONObject> pendingUpload(Context context) {
+        Map<String, JSONObject> pending = new java.util.HashMap<>();
+        for (Map.Entry<String, ?> e : prefs(context).getAll().entrySet()) {
+            if (e.getKey().equals(LAST_EPISODE)) continue;
+            try {
+                JSONObject saved = new JSONObject(String.valueOf(e.getValue()));
+                if (!saved.optBoolean("up", false)) pending.put(e.getKey(), saved);
+            } catch (JSONException ignored) {
+                // Unreadable; take() drops it
+            }
+        }
+        return pending;
+    }
+
+    /** Marks a position as uploaded, unless a newer one was recorded since. */
+    static synchronized void markUploaded(Context context, String episodeId, String at) {
+        JSONObject saved = get(context, episodeId);
+        if (saved == null || !saved.optString("at").equals(at)) return;
+        try {
+            prefs(context).edit().putString(episodeId, saved.put("up", true).toString()).apply();
+        } catch (JSONException ignored) {
+            // Not reachable
         }
     }
 

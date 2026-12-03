@@ -50,6 +50,8 @@ interface LiteCastAudioPlugin {
   // Android only: what Android Auto can browse, and positions recorded while the page wasn't running
   setLibrary(options: { library?: string; positions?: string }): Promise<void>;
   takeProgress(): Promise<{ entries: RecordedProgress[] }>;
+  // Android only: the Firebase sign-in, so the player uploads car listening itself
+  setSyncAccount(options: { apiKey?: string; projectId?: string; uid?: string; refreshToken?: string }): Promise<void>;
   addListener(event: "state", listener: (state: NativePlayerState) => void): Promise<PluginListenerHandle>;
   addListener(
     event: "error",
@@ -68,6 +70,11 @@ export function isAndroidApp() {
 
 export function setCarLibrary(options: { library?: string; positions?: string }) {
   return LiteCastAudio.setLibrary(options);
+}
+
+/** Lets the Android player upload listening in the car to this account; null on sign-out. */
+export function setCarSyncAccount(account: { apiKey: string; projectId: string; uid: string; refreshToken: string } | null) {
+  return LiteCastAudio.setSyncAccount(account ?? {});
 }
 
 export async function takeRecordedProgress(): Promise<RecordedProgress[]> {

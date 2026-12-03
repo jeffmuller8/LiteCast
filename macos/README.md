@@ -26,7 +26,7 @@ Produces `macos/build/Cast Lite.app` and `macos/build/CastLite.dmg` (universal, 
 Only the Xcode command-line tools are needed. To try local web changes in the app, build it
 against the dev server: `LITECAST_URL=http://localhost:3000 macos/build.sh`.
 
-The icon (`AppIcon.icns`) is rendered from `website/logo-sticker.svg` by
+The icon (`AppIcon.icns`) is rendered from `website/logo-icon.svg` by
 `scripts/make-icon.swift`; delete it and rebuild to regenerate.
 
 ## Signing

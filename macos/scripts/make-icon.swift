@@ -1,4 +1,4 @@
-// Renders macos/AppIcon.icns from the site's logo sticker: the sticker on a navy rounded
+// Renders macos/AppIcon.icns from the white logo (website/logo-icon.svg) on a navy rounded
 // square, at every size macOS asks for. Run via macos/build.sh when AppIcon.icns is missing.
 import AppKit
 
@@ -23,13 +23,11 @@ func render(_ pixels: Int) -> Data {
     let inset = size * 0.1
     let tile = NSRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
     let path = NSBezierPath(roundedRect: tile, xRadius: tile.width * 0.225, yRadius: tile.width * 0.225)
-    NSGradient(
-        starting: NSColor(red: 0x0B / 255, green: 0x51 / 255, blue: 0x8D / 255, alpha: 1), // the site's blues
-        ending: NSColor(red: 0x02 / 255, green: 0x33 / 255, blue: 0x5E / 255, alpha: 1)
-    )!.draw(in: path, angle: -90)
-    let logoHeight = tile.height * 0.84
+    NSColor(red: 0x02 / 255, green: 0x33 / 255, blue: 0x5E / 255, alpha: 1).setFill() // the site's navy
+    path.fill()
+    let logoHeight = tile.height * 0.66
     let logoWidth = logoHeight * logo.size.width / logo.size.height
-    logo.draw(in: NSRect(x: tile.midX - logoWidth / 2, y: tile.midY - logoHeight / 2 - tile.height * 0.02,
+    logo.draw(in: NSRect(x: tile.midX - logoWidth / 2, y: tile.midY - logoHeight / 2,
                          width: logoWidth, height: logoHeight))
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!

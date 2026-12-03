@@ -1,7 +1,7 @@
-// Renders the Android launcher icons from the site's logo sticker, matching the Mac icon
-// (macos/scripts/make-icon.swift): the sticker on the site's navy. Writes, for each density,
+// Renders the Android launcher icons from the white logo, matching the Mac icon
+// (macos/scripts/make-icon.swift): white mountains and "Cast" on the site's navy. Writes, for each density,
 // the adaptive icon's foreground plus legacy square and round icons for Android 7.
-// Usage: swift android/scripts/make-icons.swift website/logo-sticker.svg android/app/src/main/res
+// Usage: swift android/scripts/make-icons.swift website/logo-icon.svg android/app/src/main/res
 import AppKit
 
 let args = CommandLine.arguments
@@ -10,8 +10,7 @@ guard args.count == 3, let logo = NSImage(contentsOfFile: args[1]) else {
     exit(1)
 }
 let res = URL(fileURLWithPath: args[2])
-let navyTop = NSColor(red: 0x0B / 255, green: 0x51 / 255, blue: 0x8D / 255, alpha: 1)
-let navyBottom = NSColor(red: 0x02 / 255, green: 0x33 / 255, blue: 0x5E / 255, alpha: 1)
+let navy = NSColor(red: 0x02 / 255, green: 0x33 / 255, blue: 0x5E / 255, alpha: 1)
 
 func png(_ pixels: Int, draw: (CGFloat) -> Void) -> Data {
     let rep = NSBitmapImageRep(
@@ -37,14 +36,15 @@ func legacy(_ pixels: Int, round: Bool) -> Data {
         let inset = size * 0.04
         let tile = NSRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
         let path = round ? NSBezierPath(ovalIn: tile) : NSBezierPath(roundedRect: tile, xRadius: tile.width * 0.2, yRadius: tile.width * 0.2)
-        NSGradient(starting: navyTop, ending: navyBottom)!.draw(in: path, angle: -90)
-        drawLogo(in: tile, heightFraction: round ? 0.7 : 0.8)
+        navy.setFill()
+        path.fill()
+        drawLogo(in: tile, heightFraction: round ? 0.55 : 0.64)
     }
 }
 
-// Adaptive icons are 108dp with only the middle ~66dp always visible, so the logo stays small
+// Adaptive icons are 108dp and a launcher may crop to a 66dp circle, so the logo stays inside it
 func foreground(_ pixels: Int) -> Data {
-    png(pixels) { size in drawLogo(in: NSRect(x: 0, y: 0, width: size, height: size), heightFraction: 0.6) }
+    png(pixels) { size in drawLogo(in: NSRect(x: 0, y: 0, width: size, height: size), heightFraction: 0.44) }
 }
 
 let densities: [(String, CGFloat)] = [("mdpi", 1), ("hdpi", 1.5), ("xhdpi", 2), ("xxhdpi", 3), ("xxxhdpi", 4)]
