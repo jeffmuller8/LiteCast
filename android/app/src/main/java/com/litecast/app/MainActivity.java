@@ -21,6 +21,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(LiteCastAudioPlugin.class);
         registerPlugin(LiteCastAuthPlugin.class);
+        registerPlugin(LiteCastThemePlugin.class);
         super.onCreate(savedInstanceState);
 
         WebView webView = getBridge().getWebView();

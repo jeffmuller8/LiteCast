@@ -9,6 +9,7 @@ import { SubscriptionProvider } from "@/lib/subscription-context";
 import { ToastProvider } from "@/components/toast";
 import { AuthProvider } from "@/lib/auth-context";
 import { ThemeProvider } from "@/lib/theme-context";
+import { THEME_KEY } from "@/lib/theme-key";
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -24,13 +25,20 @@ export const viewport: Viewport = {
   userScalable: false,
 };
 
+// Sets the theme before the page draws, so it doesn't flash the wrong one (theme-context.tsx
+// keeps it current afterwards)
+const themeScript = `try{var c=localStorage.getItem(${JSON.stringify(THEME_KEY)});var d=c==="dark"||(c!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d);document.documentElement.style.colorScheme=d?"dark":"light"}catch(e){}`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
       <body className={`${inter.className} bg-light-bg text-light-text dark:bg-zinc-950 dark:text-white`}>
         <ThemeProvider>
         <AuthProvider>

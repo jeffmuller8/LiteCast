@@ -1,12 +1,18 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Settings, Upload, Download, FileText, Check, AlertCircle, Sun, Moon } from "lucide-react";
+import { Settings, Upload, Download, FileText, Check, AlertCircle, Sun, Moon, MonitorSmartphone } from "lucide-react";
 import { useSubscriptions } from "@/lib/subscription-context";
 import { useToast } from "@/components/toast";
-import { useTheme } from "@/lib/theme-context";
+import { useTheme, type Theme } from "@/lib/theme-context";
 import { usePlayer } from "@/lib/player-context";
 import { getPlaybackLog, clearPlaybackLog, formatPlaybackLog } from "@/lib/playback-log";
+
+const THEME_OPTIONS: { value: Theme; label: string; icon: typeof Sun }[] = [
+  { value: "system", label: "System", icon: MonitorSmartphone },
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+];
 
 export default function SettingsPage() {
   const { podcasts, subscribe } = useSubscriptions();
@@ -136,34 +142,27 @@ export default function SettingsPage() {
       <section className="max-w-2xl mb-8">
         <h2 className="text-lg font-semibold mb-4">Appearance</h2>
         <div className="bg-light-surface dark:bg-zinc-800/50 rounded-xl p-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div>
               <p className="font-medium text-light-text dark:text-white">Theme</p>
-              <p className="text-sm text-gray-500 dark:text-zinc-400">Choose light or dark mode</p>
+              <p className="text-sm text-gray-500 dark:text-zinc-400">System follows your device, including its light and dark schedule</p>
             </div>
-            <div className="flex items-center bg-gray-200 dark:bg-zinc-900 rounded-lg p-1">
-              <button
-                onClick={() => setTheme("light")}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm transition-colors ${
-                  theme === "light"
-                    ? "bg-light-primary dark:bg-sky-600 text-white"
-                    : "text-gray-600 dark:text-zinc-400 hover:text-light-text dark:hover:text-white"
-                }`}
-              >
-                <Sun className="w-4 h-4" />
-                Light
-              </button>
-              <button
-                onClick={() => setTheme("dark")}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm transition-colors ${
-                  theme === "dark"
-                    ? "bg-light-primary dark:bg-sky-600 text-white"
-                    : "text-gray-600 dark:text-zinc-400 hover:text-light-text dark:hover:text-white"
-                }`}
-              >
-                <Moon className="w-4 h-4" />
-                Dark
-              </button>
+            <div className="flex w-full sm:w-auto items-center shrink-0 bg-gray-200 dark:bg-zinc-900 rounded-lg p-1">
+              {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
+                <button
+                  key={value}
+                  onClick={() => setTheme(value)}
+                  aria-pressed={theme === value}
+                  className={`flex flex-1 sm:flex-none items-center justify-center gap-2 px-3 py-1.5 rounded-md text-sm transition-colors ${
+                    theme === value
+                      ? "bg-light-primary dark:bg-sky-600 text-white"
+                      : "text-gray-600 dark:text-zinc-400 hover:text-light-text dark:hover:text-white"
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
         </div>
