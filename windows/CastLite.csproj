@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Cast Lite for Windows: the web player in an Edge WebView2 window. Targets .NET Framework
+       4.8, which every Windows 10 and 11 PC already has, so the download stays small.
+       Builds on a Mac too: ./build.sh -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>CastLite</AssemblyName>
+    <RootNamespace>CastLite</RootNamespace>
+    <ApplicationIcon>AppIcon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>0.1.6</Version>
+    <Product>Cast Lite</Product>
+    <AssemblyTitle>Cast Lite</AssemblyTitle>
+    <Company>Cast Lite</Company>
+    <Copyright>Cast Lite</Copyright>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- WebView2 copies its loader for each processor; Windows 10/11 PCs are x64 or ARM64 -->
+    <WebView2LoaderPreference>Dynamic</WebView2LoaderPreference>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Splash.jpg" LogicalName="Splash.jpg" />
+  </ItemGroup>
+</Project>

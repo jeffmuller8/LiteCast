@@ -1,11 +1,12 @@
-// The Mac app (macos/) injects window.LiteCastMac into its web view. macPlugin() wraps it in
-// the same shape as a Capacitor plugin, so native-audio.ts and native-auth.ts use one
-// interface for both the Android and Mac apps.
+// The Mac app (macos/) and the Windows app (windows/) inject window.LiteCastMac into their web
+// views (the Windows app only offers LiteCastAuth; its audio plays in the page). macPlugin()
+// wraps it in the same shape as a Capacitor plugin, so native-audio.ts and native-auth.ts use
+// one interface for the Android, Mac and Windows apps.
 
 import type { PluginListenerHandle } from "@capacitor/core";
 
 interface MacBridge {
-  platform: "macos";
+  platform: "macos" | "windows";
   plugins: string[];
   call(plugin: string, method: string, args?: object): Promise<unknown>;
   addListener(plugin: string, event: string, listener: (data: never) => void): { remove(): void };
