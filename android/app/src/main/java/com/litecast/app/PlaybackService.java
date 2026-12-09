@@ -2,12 +2,14 @@ package com.litecast.app;
 
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.common.ForwardingPlayer;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultDataSource;
@@ -18,6 +20,10 @@ import androidx.media3.session.CommandButton;
 import androidx.media3.session.LibraryResult;
 import androidx.media3.session.MediaLibraryService;
 import androidx.media3.session.MediaSession;
+import androidx.media3.session.SessionCommand;
+import androidx.media3.session.SessionCommands;
+import androidx.media3.session.SessionError;
+import androidx.media3.session.SessionResult;
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -38,6 +44,12 @@ public class PlaybackService extends MediaLibraryService {
     private static final long SKIP_BACK_MS = 10_000;
     private static final long SKIP_FORWARD_MS = 30_000;
     private static final long PROGRESS_SAVE_MS = 10_000;
+
+    // Android Auto only draws buttons that carry a custom command, so the skips are sent as these
+    private static final SessionCommand SKIP_BACK =
+        new SessionCommand("com.litecast.app.SKIP_BACK", Bundle.EMPTY);
+    private static final SessionCommand SKIP_FORWARD =
+        new SessionCommand("com.litecast.app.SKIP_FORWARD", Bundle.EMPTY);
 
     // The running service, so the plugin can tell browsers the library changed
     private static WeakReference<PlaybackService> running = new WeakReference<>(null);
@@ -67,7 +79,7 @@ public class PlaybackService extends MediaLibraryService {
             .setAllowCrossProtocolRedirects(true)
             .setUserAgent("CastLite/1.0 (Android)");
 
-        ExoPlayer player = new ExoPlayer.Builder(this)
+        ExoPlayer exoPlayer = new ExoPlayer.Builder(this)
             .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http)))
             .setAudioAttributes(
                 new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(),
@@ -79,6 +91,7 @@ public class PlaybackService extends MediaLibraryService {
             .setSeekBackIncrementMs(SKIP_BACK_MS)
             .setSeekForwardIncrementMs(SKIP_FORWARD_MS)
             .build();
+        Player player = new SkipPlayer(exoPlayer);
 
         Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
         PendingIntent openApp = PendingIntent.getActivity(
@@ -88,15 +101,16 @@ public class PlaybackService extends MediaLibraryService {
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
         );
 
-        // Back 10s / forward 30s in place of previous / next on the notification and lock screen
+        // Back 10s / forward 30s in place of previous / next on the notification, lock screen
+        // and car screen
         CommandButton back = new CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
             .setDisplayName("Back 10 seconds")
-            .setPlayerCommand(Player.COMMAND_SEEK_BACK)
+            .setSessionCommand(SKIP_BACK)
             .setSlots(CommandButton.SLOT_BACK)
             .build();
         CommandButton forward = new CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30)
             .setDisplayName("Forward 30 seconds")
-            .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+            .setSessionCommand(SKIP_FORWARD)
             .setSlots(CommandButton.SLOT_FORWARD)
             .build();
 
@@ -217,7 +231,86 @@ public class PlaybackService extends MediaLibraryService {
         return Futures.immediateFuture(new MediaSession.MediaItemsWithStartPosition(resolved, index, position));
     }
 
+    /**
+     * Next and previous skip 30s forward and 10s back, as podcast apps do, so steering-wheel
+     * and headset buttons move within the episode. Up Next still follows on when one ends.
+     */
+    private static final class SkipPlayer extends ForwardingPlayer {
+        private static final int[] SKIP_COMMANDS = {
+            COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+            COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+        };
+
+        SkipPlayer(Player player) {
+            super(player);
+        }
+
+        @Override
+        public Commands getAvailableCommands() {
+            Commands commands = super.getAvailableCommands();
+            if (!commands.contains(COMMAND_SEEK_BACK)) return commands;
+            return commands.buildUpon().addAll(SKIP_COMMANDS).build();
+        }
+
+        @Override
+        public boolean isCommandAvailable(int command) {
+            return getAvailableCommands().contains(command);
+        }
+
+        @Override
+        public void seekToNext() {
+            seekForward();
+        }
+
+        @Override
+        public void seekToNextMediaItem() {
+            seekForward();
+        }
+
+        @Override
+        public void seekToPrevious() {
+            seekBack();
+        }
+
+        @Override
+        public void seekToPreviousMediaItem() {
+            seekBack();
+        }
+    }
+
     private final class LibraryCallback implements MediaLibrarySession.Callback {
+        @Override
+        public MediaSession.ConnectionResult onConnect(
+            MediaSession session,
+            MediaSession.ControllerInfo controller
+        ) {
+            SessionCommands commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+                .buildUpon()
+                .add(SKIP_BACK)
+                .add(SKIP_FORWARD)
+                .build();
+            return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(commands)
+                .build();
+        }
+
+        @Override
+        public ListenableFuture<SessionResult> onCustomCommand(
+            MediaSession session,
+            MediaSession.ControllerInfo controller,
+            SessionCommand command,
+            Bundle args
+        ) {
+            if (command.equals(SKIP_BACK)) {
+                session.getPlayer().seekBack();
+            } else if (command.equals(SKIP_FORWARD)) {
+                session.getPlayer().seekForward();
+            } else {
+                return Futures.immediateFuture(new SessionResult(SessionError.ERROR_NOT_SUPPORTED));
+            }
+            return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+        }
+
 
         @NonNull
         @Override
