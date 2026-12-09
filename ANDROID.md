@@ -89,3 +89,31 @@ Android Auto hides apps that weren't installed from the Play Store until you all
 To try it without a car, install the Desktop Head Unit (`sdkmanager "extras;google;auto"`),
 start the head unit server from Android Auto's developer settings, then run
 `adb forward tcp:5277 tcp:5277` and `~/Library/Android/sdk/extras/google/auto/desktop-head-unit`.
+
+## Google Play
+
+Play takes an app bundle (`.aab`) signed with the **upload key**, not the APK from the site.
+
+- The key is `~/.castlite/castlite-upload.jks`; its passwords are in `android/keystore.properties`
+  (git-ignored). **Back up both** (a password manager is ideal): without them you can't publish
+  updates until Google resets the key, which takes days.
+- Build the bundle (bump `versionCode` in `android/app/build.gradle` first for every upload):
+
+  ```bash
+  cd android && ./gradlew bundleRelease
+  ```
+
+  Output: `android/app/build/outputs/bundle/release/app-release.aab`.
+- Google sign-in checks the app's signing fingerprint. Add both SHA-1s to the Android app in
+  Firebase (Project settings → Your apps → Add fingerprint): the upload key's, and Play's own
+  "App signing key" from Play Console → Test and release → App integrity → App signing.
+  Print the upload key's with:
+
+  ```bash
+  keytool -printcert -jarfile android/app/build/outputs/bundle/release/app-release.aab
+  ```
+
+Store listing art is in `android/play-store/`: the 512 × 512 icon, the 1024 × 500 feature
+graphic (both from `android/scripts/make-store-art.swift`) and phone screenshots. The privacy
+policy is https://castlite.app/privacy.html and account deletion is
+https://castlite.app/delete-account.html (in the app: Settings → Account → Delete account).

@@ -14,10 +14,12 @@ export function AddPodcastLinkButton({ className = "" }: { className?: string })
     <>
       <button
         onClick={() => setOpen(true)}
-        className={`flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-lg border border-light-primary dark:border-sky-500 text-light-primary dark:text-sky-400 hover:bg-light-primary/10 dark:hover:bg-sky-500/10 transition-colors ${className}`}
+        className={`flex items-center gap-2 px-3 py-1.5 text-sm font-medium whitespace-nowrap rounded-lg border border-light-primary dark:border-sky-500 text-light-primary dark:text-sky-400 hover:bg-light-primary/10 dark:hover:bg-sky-500/10 transition-colors ${className}`}
       >
         <Link2 className="w-4 h-4" />
-        Add podcast link
+        {/* Shorter on phones, where it shares a row with the other library buttons */}
+        <span className="sm:hidden">Add link</span>
+        <span className="hidden sm:inline">Add podcast link</span>
       </button>
       {open && <AddPodcastLinkDialog onClose={() => setOpen(false)} />}
     </>

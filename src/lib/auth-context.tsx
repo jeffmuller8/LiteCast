@@ -4,7 +4,10 @@ import { createContext, useContext, useEffect, useState, ReactNode } from "react
 import {
   User,
   GoogleAuthProvider,
+  deleteUser,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   signInWithCredential,
   signInWithPopup,
   signOut as firebaseSignOut,
@@ -18,6 +21,18 @@ interface AuthContextType {
   loading: boolean;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
+  /** Signs in again to confirm it's you (Google requires a recent sign-in to delete an
+   *  account). Rejects with ReauthCancelledError if the user backs out. */
+  reauthenticate: () => Promise<void>;
+  /** Deletes the Firebase sign-in itself; the account's data must already be gone. */
+  deleteSignIn: () => Promise<void>;
+}
+
+export class ReauthCancelledError extends Error {
+  constructor() {
+    super("Sign-in cancelled");
+    this.name = "ReauthCancelledError";
+  }
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -85,8 +100,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const reauthenticate = async () => {
+    const current = auth?.currentUser;
+    if (!current || !googleProvider) throw new Error("Not signed in");
+    try {
+      if (hasNativeAuth()) {
+        const idToken = await nativeGoogleSignIn();
+        if (!idToken) throw new ReauthCancelledError();
+        await reauthenticateWithCredential(current, GoogleAuthProvider.credential(idToken));
+      } else {
+        await reauthenticateWithPopup(current, googleProvider);
+      }
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        throw new ReauthCancelledError();
+      }
+      if (code === "auth/user-mismatch") {
+        throw new Error("That's a different Google account. Sign in with the one you use for Cast Lite.");
+      }
+      throw error;
+    }
+  };
+
+  const deleteSignIn = async () => {
+    const current = auth?.currentUser;
+    if (!current) return;
+    await deleteUser(current);
+    if (hasNativeAuth()) await nativeSignOut().catch(() => {});
+  };
+
   return (
-    <AuthContext.Provider value={{ user, loading, signInWithGoogle, signOut }}>
+    <AuthContext.Provider value={{ user, loading, signInWithGoogle, signOut, reauthenticate, deleteSignIn }}>
       {children}
     </AuthContext.Provider>
   );

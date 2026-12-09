@@ -6,6 +6,7 @@ import { useSubscriptions } from "@/lib/subscription-context";
 import { useToast } from "@/components/toast";
 import { useTheme, type Theme } from "@/lib/theme-context";
 import { usePlayer } from "@/lib/player-context";
+import { AccountSettings } from "@/components/account-settings";
 import { getPlaybackLog, clearPlaybackLog, formatPlaybackLog } from "@/lib/playback-log";
 
 const THEME_OPTIONS: { value: Theme; label: string; icon: typeof Sun }[] = [
@@ -328,6 +329,8 @@ export default function SettingsPage() {
           )}
         </div>
       </section>
+
+      <AccountSettings />
     </div>
   );
 }

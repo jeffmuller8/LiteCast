@@ -1,9 +1,13 @@
 "use client";
 
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef, useMemo } from "react";
-import { doc, setDoc, onSnapshot } from "firebase/firestore";
+import { deleteDoc, doc, setDoc, onSnapshot } from "firebase/firestore";
 import { db } from "./firebase";
 import { useAuth } from "./auth-context";
+import { isAndroidApp, setCarLibrary, setCarSyncAccount } from "./native-audio";
+
+// Device preferences kept when an account is deleted; every other "litecast-" key is library data
+const DEVICE_SETTING_KEYS = new Set(["litecast-theme-choice", "litecast-keep-screen-on", "litecast-mini-player-minimized"]);
 
 export interface Podcast {
   id: string;
@@ -69,6 +73,9 @@ interface SubscriptionContextType {
   // Checks every subscribed feed for new episodes now
   refreshEpisodes: () => Promise<FeedRefreshResult>;
   isRefreshingFeeds: boolean;
+  /** Permanently deletes the signed-in account and its data, clears this device's library and
+   *  reloads. Asks Google to confirm it's you first (rejects with ReauthCancelledError if not). */
+  deleteAccount: () => Promise<void>;
   subscribe: (podcast: Podcast, feedUrl: string) => Promise<boolean>;
   unsubscribe: (podcastId: string) => void;
   isSubscribed: (podcastId: string) => boolean;
@@ -189,7 +196,9 @@ function wasUnsubscribed(podcast: Podcast, log: UnsubscribeLog): boolean {
 }
 
 export function SubscriptionProvider({ children }: { children: ReactNode }) {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, reauthenticate, deleteSignIn } = useAuth();
+  // Set while an account is being deleted, so a pending save can't recreate its data
+  const cloudSavesBlockedRef = useRef(false);
   const [podcasts, setPodcasts] = useState<Podcast[]>([]);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [playbackProgress, setPlaybackProgress] = useState<PlaybackProgress[]>([]);
@@ -215,7 +224,7 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
 
   // Save to Firestore when user is logged in
   const saveToFirestore = useCallback(async (data: UserData) => {
-    if (!user || isSyncing || !db) return;
+    if (!user || isSyncing || !db || cloudSavesBlockedRef.current) return;
 
     // Stop trying after too many errors (e.g., document too large)
     if (firestoreErrorCount.current >= 5) {
@@ -462,6 +471,38 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
       return { checked: feeds.length, added };
     };
   });
+
+  const deleteAccount = async () => {
+    if (!user || !db) throw new Error("Not signed in");
+    await reauthenticate();
+
+    cloudSavesBlockedRef.current = true;
+    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+    try {
+      await deleteDoc(doc(db, "users", user.uid));
+    } catch (error) {
+      cloudSavesBlockedRef.current = false;
+      throw error;
+    }
+
+    // Android: empty Android Auto's lists and stop the player uploading to the account
+    if (isAndroidApp()) {
+      await setCarLibrary({ library: JSON.stringify({ sections: {}, podcasts: [] }), positions: "{}" }).catch(() => {});
+      await setCarSyncAccount(null).catch(() => {});
+    }
+
+    await deleteSignIn();
+
+    // Clear this device's library, then start fresh (a reload also drops everything in memory)
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith("litecast-") && !DEVICE_SETTING_KEYS.has(key)) localStorage.removeItem(key);
+      }
+    } catch {
+      // Storage unavailable
+    }
+    window.location.replace("/");
+  };
 
   // Check every feed now (the refresh buttons)
   const refreshEpisodes = useCallback(() => refreshFeedsRef.current(), []);
@@ -832,6 +873,7 @@ export function SubscriptionProvider({ children }: { children: ReactNode }) {
         isHydrated,
         refreshEpisodes,
         isRefreshingFeeds,
+        deleteAccount,
         subscribe,
         unsubscribe,
         isSubscribed,
