@@ -4,7 +4,8 @@ import { useState, useRef, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Play, Pause, Download, MoreHorizontal, Bookmark, BookmarkCheck, ListPlus, ListMinus, UserMinus, Plus, Minus, Check } from "lucide-react";
+import { Play, Pause, Download, MoreHorizontal, Bookmark, BookmarkCheck, UserMinus, Check } from "lucide-react";
+import { QueueAddButton } from "@/components/queue-button";
 import { usePlayer } from "@/lib/player-context";
 import { useSubscriptions } from "@/lib/subscription-context";
 import { useToast } from "@/components/toast";
@@ -286,7 +287,8 @@ export function EpisodeItem({
             <Download className="w-5 h-5" />
           </button>
 
-          {/* More menu */}
+          {/* More menu (only Unsubscribe now, so only for episodes from a subscribed show) */}
+          {episode.podcastId && (
           <div className="relative" ref={menuRef}>
             <button
               onClick={() => setShowMenu(!showMenu)}
@@ -298,13 +300,6 @@ export function EpisodeItem({
 
             {showMenu && (
               <div className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-lg shadow-xl z-50 overflow-hidden">
-                <button
-                  onClick={handleToggleQueue}
-                  className="w-full px-4 py-2.5 text-left text-sm text-light-text dark:text-zinc-200 hover:bg-gray-100 dark:hover:bg-zinc-700 flex items-center gap-3 transition-colors"
-                >
-                  {inQueue ? <ListMinus className="w-4 h-4" /> : <ListPlus className="w-4 h-4" />}
-                  {inQueue ? "Remove from Queue" : "Add to Queue"}
-                </button>
                 {episode.podcastId && (
                   <button
                     onClick={handleUnsubscribeClick}
@@ -317,6 +312,7 @@ export function EpisodeItem({
               </div>
             )}
           </div>
+          )}
         </div>
 
         {/* Duration and Play/Pause button */}
@@ -342,19 +338,8 @@ export function EpisodeItem({
               );
             })()}
           </div>
-          {/* Queue toggle on mobile; desktop has it in the ⋯ menu */}
-          <button
-            onClick={handleToggleQueue}
-            aria-pressed={inQueue}
-            aria-label={inQueue ? "Remove from queue" : "Add to queue"}
-            className={`md:hidden w-9 h-9 rounded-full flex items-center justify-center border transition-colors ${
-              inQueue
-                ? "bg-light-primary dark:bg-sky-600 border-light-primary dark:border-sky-600 text-white"
-                : "border-gray-300 dark:border-zinc-600 text-gray-600 dark:text-zinc-300"
-            }`}
-          >
-            {inQueue ? <Minus className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-          </button>
+          {/* Queue toggle, on every row (desktop and mobile) */}
+          <QueueAddButton queued={inQueue} onToggle={handleToggleQueue} />
           <button
             onClick={handlePlay}
             aria-label={isCurrentEpisode && isPlaying ? "Pause" : "Play"}

@@ -538,7 +538,7 @@ export function MiniPlayer() {
     <div className="hidden md:block bg-light-surface dark:bg-zinc-900 border-t border-gray-200 dark:border-zinc-800 relative z-50">
       {/* Queue Drawer */}
       {showQueue && (
-        <div className="absolute bottom-full left-0 right-0 bg-light-surface dark:bg-zinc-900 border-t border-gray-200 dark:border-zinc-800 shadow-2xl max-h-80 overflow-hidden flex flex-col rounded-t-2xl">
+        <div className="absolute bottom-full left-0 right-0 z-50 bg-light-surface dark:bg-zinc-900 border-t border-gray-200 dark:border-zinc-800 shadow-2xl max-h-80 overflow-hidden flex flex-col rounded-t-2xl">
         <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-zinc-800">
           <h3 className="font-semibold text-light-text dark:text-white flex items-center gap-2">
             <ListMusic className="w-5 h-5 text-light-primary dark:text-sky-400" />
@@ -623,7 +623,7 @@ export function MiniPlayer() {
 
     {/* Transcript Panel */}
     {showTranscript && (
-      <div className="absolute bottom-full left-0 right-0 bg-light-surface dark:bg-zinc-900 border-t border-gray-200 dark:border-zinc-800 shadow-2xl max-h-96 overflow-hidden flex flex-col rounded-t-2xl">
+      <div className="absolute bottom-full left-0 right-0 z-50 bg-light-surface dark:bg-zinc-900 border-t border-gray-200 dark:border-zinc-800 shadow-2xl max-h-96 overflow-hidden flex flex-col rounded-t-2xl">
         <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-zinc-800">
           <h3 className="font-semibold text-light-text dark:text-white flex items-center gap-2">
             <FileText className="w-5 h-5 text-light-primary dark:text-sky-400" />
@@ -676,7 +676,7 @@ export function MiniPlayer() {
       </div>
     )}
 
-      {/* Overlay */}
+      {/* Overlay: dims the page behind the drawer; the drawer and player bar sit above it */}
       {(showQueue || showTranscript) && (
         <div
           className="fixed inset-0 bg-black/50 z-40 animate-fadeIn"
@@ -689,7 +689,7 @@ export function MiniPlayer() {
 
       {/* Progress bar - clickable */}
       <div
-        className="h-2 bg-gray-300 dark:bg-zinc-800 cursor-pointer group hover:h-3 transition-all"
+        className="relative z-50 h-2 bg-gray-300 dark:bg-zinc-800 cursor-pointer group hover:h-3 transition-all"
         onClick={handleSeek}
       >
         <div
@@ -722,7 +722,7 @@ export function MiniPlayer() {
         </div>
       </div>
 
-      <div className="flex items-center gap-4 p-3">
+      <div className="relative z-50 flex items-center gap-4 p-3 bg-light-surface dark:bg-zinc-900">
         {/* Episode info - left side */}
         <Link href="/player" className="flex items-center gap-3 flex-1 min-w-0">
           <Image
@@ -747,20 +747,17 @@ export function MiniPlayer() {
           {/* Queue toggle button */}
           <button
             onClick={() => setShowQueue(!showQueue)}
-            className={`flex items-center gap-1 px-2 py-0.5 text-xs rounded-full transition-colors ${
+            aria-expanded={showQueue}
+            className={`flex items-center gap-1.5 px-3 py-1 text-sm rounded-full transition-colors ${
               showQueue
                 ? "text-light-primary dark:text-sky-400 bg-light-primary/10 dark:bg-sky-500/10"
-                : "text-light-primary dark:text-sky-400 hover:bg-light-primary/10 dark:hover:bg-sky-500/10"
+                : "text-gray-600 dark:text-zinc-400 bg-gray-100 dark:bg-zinc-800 hover:text-light-primary dark:hover:text-sky-400"
             }`}
           >
+            <ListMusic className="w-4 h-4" />
             <span>Queue</span>
             {upcomingEpisodes.length > 0 && (
-              <span className="opacity-70">({upcomingEpisodes.length})</span>
-            )}
-            {showQueue ? (
-              <ChevronDown className="w-3 h-3" />
-            ) : (
-              <ChevronUp className="w-3 h-3" />
+              <span className="text-xs opacity-70">({upcomingEpisodes.length})</span>
             )}
           </button>
 
