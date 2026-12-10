@@ -3,6 +3,10 @@
 import Image from "next/image";
 import { usePlayer } from "@/lib/player-context";
 import { formatDuration } from "@/lib/mock-data";
+import { sanitizeShowNotes } from "@/lib/sanitize-html";
+
+const SHOW_NOTES_CLASSES =
+  "text-sm leading-relaxed text-gray-600 dark:text-zinc-400 break-words [&_a]:text-light-primary dark:[&_a]:text-sky-400 [&_a]:underline [&_p]:my-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:ml-4 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:ml-4 [&_li]:my-1 [&_strong]:font-semibold [&_em]:italic";
 
 function getDurationParts(seconds: number): { hours: number; minutes: number } {
   if (!seconds || seconds <= 0) return { hours: 0, minutes: 0 };
@@ -36,6 +40,7 @@ import {
   Moon,
   ListMusic,
   Share2,
+  Info,
 } from "lucide-react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -64,6 +69,7 @@ export default function PlayerPage() {
 
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [isQueueHovered, setIsQueueHovered] = useState(false);
+  const [showNotes, setShowNotes] = useState(false);
 
   if (!currentEpisode) {
     return (
@@ -81,6 +87,9 @@ export default function PlayerPage() {
 
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
 
+  const showNotesHtml = sanitizeShowNotes(currentEpisode.description || "");
+  const hasNotes = showNotesHtml.replace(/<[^>]*>/g, "").trim().length > 0;
+
   const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const percent = (e.clientX - rect.left) / rect.width;
@@ -90,33 +99,82 @@ export default function PlayerPage() {
   return (
     <div className="flex h-full overflow-hidden">
       {/* Main Player Content */}
-      <div className="flex-1 flex flex-col items-center pt-14 px-4 pb-4 md:justify-center md:p-8 transition-all duration-300 overflow-y-auto md:overflow-hidden">
-        {/* Close button */}
+      <div className="relative flex-1 flex flex-col items-center pt-14 px-4 pb-4 md:justify-center md:p-8 transition-all duration-300 overflow-y-auto md:overflow-hidden">
+        {/* Close button - top right of the player, just left of the queue */}
         <button
           onClick={() => router.back()}
-          className={`absolute top-4 z-10 p-2 text-gray-400 dark:text-zinc-400 hover:text-light-primary dark:hover:text-sky-400 transition-colors rounded-full hover:bg-gray-200 dark:hover:bg-zinc-800 ${
-            isQueueHovered ? 'hidden md:block right-4' : 'right-4 md:right-40'
-          }`}
+          aria-label="Close player"
+          className="absolute top-4 right-4 z-10 p-2 text-gray-400 dark:text-zinc-400 hover:text-light-primary dark:hover:text-sky-400 transition-colors rounded-full hover:bg-gray-200 dark:hover:bg-zinc-800"
         >
           <X className="w-6 h-6" />
         </button>
 
-        {/* Artwork */}
-        <div className="relative flex-shrink-0 w-48 h-48 md:w-72 md:h-72 mb-6 md:mb-8 shadow-2xl rounded-2xl overflow-hidden">
-          <Image
-            src={currentEpisode.podcastArtworkUrl}
-            alt={currentEpisode.title}
-            fill
-            className="object-cover"
-          />
+        {/* Artwork, with the description sliding out from behind it on desktop. The row
+            spans the player from the nav to the queue (10px in from each); closed, the
+            artwork sits centred, and opening the description grows the card from 0 to the
+            rest of the row, pushing the artwork to the left edge. */}
+        <div className="flex justify-center flex-shrink-0 mb-6 md:mb-8 md:self-stretch md:-ml-[22px] md:-mr-[30px]">
+          <div className="relative z-10 flex-shrink-0 w-48 h-48 md:w-72 md:h-72 shadow-2xl rounded-2xl overflow-hidden">
+            <Image
+              src={currentEpisode.podcastArtworkUrl}
+              alt={currentEpisode.title}
+              fill
+              className="object-cover"
+            />
+          </div>
+          {hasNotes && (
+            <div
+              aria-hidden={!showNotes}
+              className={`hidden md:block min-w-0 basis-0 overflow-hidden transition-[flex-grow,margin] duration-500 ease-out ${
+                showNotes ? "grow -ml-4" : "grow-0 ml-0"
+              }`}
+            >
+              <div
+                className={`h-72 py-2 pr-2 transition-transform duration-500 ease-out ${
+                  showNotes ? "translate-x-0" : "-translate-x-full"
+                }`}
+              >
+                <div className="h-full overflow-hidden rounded-r-2xl bg-light-bg dark:bg-zinc-950 border border-l-0 border-gray-200 dark:border-zinc-800">
+                  <div className="h-full overflow-y-auto pl-[26px] pr-[10px] py-[10px]">
+                    <h2 className="text-sm font-semibold text-gray-800 dark:text-white">About this episode</h2>
+                    <div className={SHOW_NOTES_CLASSES} dangerouslySetInnerHTML={{ __html: showNotesHtml }} />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Episode info */}
         <div className="text-center mb-6 md:mb-8 max-w-lg px-4">
-          <h1 className="text-xl md:text-2xl font-bold mb-2 line-clamp-2">
-            {currentEpisode.title}
-          </h1>
+          <div className="flex items-start justify-center gap-1 mb-2">
+            <h1 className="text-xl md:text-2xl font-bold line-clamp-2">
+              {currentEpisode.title}
+            </h1>
+            {hasNotes && (
+              <button
+                onClick={() => setShowNotes(!showNotes)}
+                aria-expanded={showNotes}
+                aria-label={showNotes ? "Hide episode description" : "Show episode description"}
+                title={showNotes ? "Hide description" : "Show description"}
+                className={`flex-shrink-0 mt-0.5 p-1 rounded-full transition-colors ${
+                  showNotes
+                    ? "text-light-primary dark:text-sky-400 bg-light-primary/10 dark:bg-sky-500/10"
+                    : "text-gray-400 dark:text-zinc-500 hover:text-light-primary dark:hover:text-sky-400 hover:bg-gray-200 dark:hover:bg-zinc-800"
+                }`}
+              >
+                <Info className="w-5 h-5" />
+              </button>
+            )}
+          </div>
           <p className="text-zinc-400 text-sm md:text-base">{currentEpisode.podcastTitle}</p>
+          {/* Phones: the description opens below the title */}
+          {hasNotes && showNotes && (
+            <div
+              className={`md:hidden mt-4 text-left max-h-64 overflow-y-auto rounded-xl border border-gray-200 dark:border-zinc-800 p-[10px] ${SHOW_NOTES_CLASSES}`}
+              dangerouslySetInnerHTML={{ __html: showNotesHtml }}
+            />
+          )}
         </div>
 
         {/* Progress bar - Gold scrubber */}
@@ -291,25 +349,18 @@ export default function PlayerPage() {
       >
         {/* Queue Content - always visible */}
         <div className="h-full overflow-y-auto p-4">
-          {/* Title always at full opacity */}
           <h3 className="text-sm font-semibold text-gray-800 dark:text-white mb-4 flex items-center gap-2 whitespace-nowrap">
             <ListMusic className="w-4 h-4 text-light-primary dark:text-sky-400" />
             Queue ({upcomingEpisodes.length})
           </h3>
-          {/* List fades when collapsed */}
-          <div className={`transition-opacity duration-300 ${isQueueHovered ? 'opacity-100' : 'opacity-40'}`}>
+          <div>
           {upcomingEpisodes.length > 0 ? (
             <div className="space-y-3">
               {upcomingEpisodes.map((episode) => (
                 <button
                   key={episode.id}
                   onClick={() => play(episode)}
-                  disabled={!isQueueHovered}
-                  className={`w-full flex items-center gap-3 p-2 rounded-xl transition-all duration-300 group ${
-                    isQueueHovered
-                      ? 'grayscale opacity-50 hover:grayscale-0 hover:opacity-100 hover:bg-gray-100 dark:hover:bg-zinc-800 cursor-pointer'
-                      : 'grayscale cursor-default'
-                  }`}
+                  className="w-full flex items-center gap-3 p-2 rounded-xl transition-colors duration-300 group hover:bg-gray-100 dark:hover:bg-zinc-800 cursor-pointer"
                 >
                   <div className="relative w-14 h-14 rounded-lg overflow-hidden shadow-md flex-shrink-0">
                     <Image

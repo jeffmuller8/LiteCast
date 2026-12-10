@@ -888,6 +888,16 @@ export function MiniPlayer() {
               title={`Volume: ${Math.round(effectiveVolume * 100)}%`}
             />
           </div>
+
+          {/* Open the full-screen player */}
+          <Link
+            href="/player"
+            aria-label="Open full player"
+            title="Open full player"
+            className="p-1 text-gray-500 dark:text-zinc-400 hover:text-light-text dark:hover:text-white transition-colors"
+          >
+            <Maximize2 className="w-5 h-5" />
+          </Link>
         </div>
       </div>
     </div>
